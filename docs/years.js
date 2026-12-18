@@ -9,7 +9,7 @@ const Years = (() => {
 
     const MB_BASE = 'https://musicbrainz.org/ws/2';
     const MB_MIN_INTERVAL_MS = 1100;          // MusicBrainz allows 1 request/second per IP
-    const MB_BACKOFF_MS = [2000, 4000, 8000]; // on 503 / 429
+    const MB_BACKOFF_MS = [2000, 4000, 8000]; // on 429 and 5xx (503 = rate limited)
     const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
     const SEARCH_MIN_SCORE = 90;
     const BIG_GAP_YEARS = 10;
@@ -116,7 +116,7 @@ const Years = (() => {
                 if (wait > 0) await sleep(wait);
                 lastRequestAt = Date.now();
                 const res = await fetch(MB_BASE + path, { headers: { 'Accept': 'application/json' } });
-                if ((res.status === 503 || res.status === 429) && attempt < MB_BACKOFF_MS.length) {
+                if ((res.status === 429 || res.status >= 500) && attempt < MB_BACKOFF_MS.length) {
                     await sleep(MB_BACKOFF_MS[attempt]);
                     continue;
                 }
@@ -147,14 +147,41 @@ const Years = (() => {
 
     // ---------- lookups ----------
 
-    async function lookupIsrc(isrc) {
+    function isRerecording(s) {
+        return /\bre-?\s?record(ed|ing)?\b/i.test((s || '').replace(/\u2010/g, '-'));
+    }
+
+    // An ISRC can be attached to several MusicBrainz recordings (e.g. the original and a re-recording).
+    // Prefer the ones whose live / re-recorded status matches the Spotify title. Exported for tests.
+    function matchVersion(recordings, rawName) {
+        let recs = recordings || [];
+        for (const test of [isRerecording, isLive]) {
+            const wanted = test(rawName);
+            const same = recs.filter(r => test(r.title) || test(r.disambiguation) ? wanted : !wanted);
+            if (same.length) recs = same;
+        }
+        return recs;
+    }
+
+    // The ISRC cache keeps the candidate recordings, so the version filter above also applies to cached data.
+    async function lookupIsrc(isrc, rawName) {
         const key = 'hackster:mb:isrc:' + isrc;
-        const cached = cacheGet(key);
-        if (cached) return { year: cached.year, id: cached.id, cached: true };
-        const data = await mbFetch('/isrc/' + encodeURIComponent(isrc) + '?fmt=json');
-        const best = earliest(data && data.recordings);
-        cacheSet(key, { year: best ? best.year : null, id: best ? best.id : null, source: 'isrc' });
-        return { year: best ? best.year : null, id: best ? best.id : null, cached: false };
+        let cached = cacheGet(key);
+        if (cached && !Array.isArray(cached.recordings)) cached = undefined; // older cache format
+        let recordings;
+        if (cached) {
+            recordings = cached.recordings;
+        } else {
+            const data = await mbFetch('/isrc/' + encodeURIComponent(isrc) + '?fmt=json');
+            recordings = ((data && data.recordings) || []).map(r => ({
+                id: r.id, title: r.title, disambiguation: r.disambiguation || '',
+                'first-release-date': r['first-release-date'] || '',
+            }));
+            const best = earliest(recordings);
+            cacheSet(key, { year: best ? best.year : null, source: 'isrc', recordings });
+        }
+        const best = earliest(matchVersion(recordings, rawName));
+        return { year: best ? best.year : null, id: best ? best.id : null, cached: !!cached };
     }
 
     function luceneQuote(s) {
@@ -174,7 +201,7 @@ const Years = (() => {
             if (!wantLive && (isLive(r.disambiguation) || isLive(r.title))) return false;
             return true;
         });
-        return earliest(ok);
+        return earliest(matchVersion(ok, track.rawName));
     }
 
     async function lookupSearch(track) {
@@ -201,7 +228,7 @@ const Years = (() => {
             try {
                 let hit = null, allCached = true;
                 if (t.isrc) {
-                    const r = await lookupIsrc(t.isrc);
+                    const r = await lookupIsrc(t.isrc, t.rawName);
                     allCached = allCached && r.cached;
                     if (r.year) hit = { year: r.year, id: r.id, source: 'isrc' };
                 }
@@ -247,7 +274,7 @@ const Years = (() => {
     }
 
     return {
-        normalize, cleanTitle, trackKey, dedupe, pickSearchResult, earliest,
+        normalize, cleanTitle, trackKey, dedupe, pickSearchResult, matchVersion, earliest,
         resolveYears, applyYear, lookupIsrc, lookupSearch,
     };
 })();

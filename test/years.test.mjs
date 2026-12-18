@@ -86,3 +86,14 @@ test('applyYear order and flags', () => {
     t = Years.applyYear({ spotifyYear: 2010, mbYear: null, mbSource: null });
     assert.equal(t.year, 2010); assert.equal(t.yearSource, 'spotify'); assert.match(t.flag, /no MusicBrainz match/);
 });
+
+test('matchVersion picks the re-recording or the original as the title says', () => {
+    const recs = [
+        { id: 're', title: 'Rockin\u2019 Around the Christmas Tree (re\u2010recorded version)', 'first-release-date': '2026-11-08' },
+        { id: 'orig', title: 'Rockin\u2019 Around the Christmas Tree', 'first-release-date': '1958-11-24' },
+    ];
+    assert.deepEqual(Years.earliest(Years.matchVersion(recs, "Rockin' Around the Christmas Tree - Rerecorded Version")), { year: 2026, id: 're' });
+    assert.deepEqual(Years.earliest(Years.matchVersion(recs, "Rockin' Around The Christmas Tree")), { year: 1958, id: 'orig' });
+    // nothing matching: fall back to all candidates
+    assert.deepEqual(Years.earliest(Years.matchVersion([recs[1]], 'X - Rerecorded')), { year: 1958, id: 'orig' });
+});

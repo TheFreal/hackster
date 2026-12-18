@@ -300,7 +300,7 @@
             ul.innerHTML = '';
             removedDupes.forEach(t => {
                 const li = document.createElement('li');
-                li.innerText = `#${t.position} ${t.artist} – ${t.rawName} (same as #${t.duplicateOf.position})`;
+                li.innerText = `#${t.position} ${t.artist} – ${t.rawName} [${t.year}] (same as #${t.duplicateOf.position} ${t.duplicateOf.rawName} [${t.duplicateOf.year}])`;
                 ul.appendChild(li);
             });
 
