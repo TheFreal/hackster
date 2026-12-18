@@ -53,6 +53,11 @@
         <input type="checkbox" id="skip_years" class="ui">
         <label for="skip_years" class="ui">Skip year check (fast, uses album years like before)</label>
     </div>
+    <div id="findings_import" class="ui">
+        <label for="import_findings" class="ui button secondary">Load findings file</label>
+        <input type="file" id="import_findings" accept="application/json,.json" hidden>
+        <span id="findings_status" class="ui"></span>
+    </div>
 
     <button id="generate" class="ui">Generate</button>
     <p id="debug" class="ui"></p>
@@ -61,10 +66,13 @@
     <section id="review" class="ui" hidden>
         <h2 class="ui">Check years</h2>
         <p class="ui note">
-            Years come from the first release of the recording on MusicBrainz (looked up by ISRC, text search as
-            fallback), otherwise from the Spotify album. Remasters count as the original recording; live versions,
-            remixes, edits and re-recordings are separate recordings. Highlighted rows deserve a look. Edit a year
-            to override it; overrides are saved in this browser.
+            The year is the first release of this song by the artist(s) on the card, whatever version is in the
+            playlist: remasters, re-recordings, live versions and edits get the year of the first release, covers get
+            the year of this artist's version. Sources: MusicBrainz (performers via ISRC, earliest official release),
+            Wikidata, the Spotify catalogue and, in the offline tool, Deezer. The earliest year that two sources
+            confirm wins; the Spotify album year is the upper limit. Rows with only one source or disagreeing sources
+            are highlighted. Edit a year to override it; overrides are saved in this browser. "Export findings" saves
+            everything found as JSON; load that file next time to skip all lookups.
         </p>
         <p id="summary" class="ui"></p>
         <details id="dupes" class="ui" hidden>
@@ -84,7 +92,7 @@
                     <th>Title / Artist</th>
                     <th>Album</th>
                     <th>Spotify</th>
-                    <th>MusicBrainz</th>
+                    <th>Sources</th>
                     <th>Year</th>
                     <th>Note</th>
                 </tr>
@@ -92,7 +100,9 @@
             <tbody></tbody>
         </table>
         <div class="toolbar ui">
+            <button id="export_findings" class="ui secondary">Export findings</button>
             <button id="export_overrides" class="ui secondary">Export overrides</button>
+            <button id="clear_overrides" class="ui secondary">Clear overrides</button>
             <label for="import_overrides" class="ui button secondary">Import overrides</label>
             <input type="file" id="import_overrides" accept="application/json,.json" hidden>
         </div>
@@ -152,6 +162,10 @@
                 keptTracks = kept;
                 removedDupes = removed;
                 overrides = loadOverrides(playlistId);
+                if (imported && imported.playlistId == playlistId) {
+                    Object.assign(overrides, imported.overrides);
+                    saveOverrides(playlistId, overrides);
+                }
 
                 if (!document.getElementById("skip_years").checked) {
                     // Kept tracks first, so a cancel still covers what gets printed by default.
@@ -174,8 +188,19 @@
             const controller = new AbortController();
             cancelButton.hidden = false;
             cancelButton.onclick = () => controller.abort();
+            // Findings shipped with the site (docs/years/<playlistId>.json, made by tools/fetch-years.mjs) and a
+            // loaded findings file are used first; only tracks missing from both are looked up.
+            const known = Object.assign({}, await loadPublishedFindings(playlistId), imported ? imported.findings : {});
+            const token = await getToken();
+            Years.configure({
+                spotifyFetch: async (url) => {
+                    const res = await fetch(url, { headers: { "Authorization": "Bearer " + token } });
+                    return res.ok ? res.json() : null;
+                },
+            });
             const result = await Years.resolveYears(tracks, {
                 signal: controller.signal,
+                imported: known,
                 onProgress: (done, total, fromCache) => {
                     debug.innerText = `Checking years: ${done} / ${total} (from cache: ${fromCache})`;
                 },
@@ -337,18 +362,33 @@
             cell(tr, `${t.albumName} (${t.albumType})`);
             cell(tr, t.spotifyYear);
 
-            const mbCell = cell(tr);
-            if (t.mbYear) {
-                const a = document.createElement('a');
-                a.href = `https://musicbrainz.org/recording/${t.mbId}`;
-                a.target = '_blank';
-                a.rel = 'noopener';
-                a.innerText = t.mbYear;
-                mbCell.appendChild(a);
-                mbCell.appendChild(document.createTextNode(t.mbSource == 'isrc' ? ' (ISRC)' : ' (search)'));
-            } else {
-                mbCell.innerText = '–';
+            const srcCell = cell(tr);
+            const f = t.findings;
+            const short = { musicbrainz: 'MB', musicbrainzByName: 'MB?', wikidata: 'WD', spotify: 'SP', deezer: 'DZ' };
+            if (f && f.years) {
+                for (const [source, y] of Object.entries(f.years)) {
+                    if (!y) continue;
+                    let node = document.createTextNode(`${short[source] || source} ${y}`);
+                    if (source == 'musicbrainz' && t.mbId) {
+                        node = document.createElement('a');
+                        node.href = `https://musicbrainz.org/recording/${t.mbId}`;
+                        node.target = '_blank';
+                        node.rel = 'noopener';
+                        node.innerText = `MB ${y}`;
+                    }
+                    const wd = source == 'wikidata' && f.sources.wikidata.items.find(i => i.year == y);
+                    if (wd) {
+                        node = document.createElement('a');
+                        node.href = `https://www.wikidata.org/wiki/${wd.qid}`;
+                        node.target = '_blank';
+                        node.rel = 'noopener';
+                        node.innerText = `WD ${y}`;
+                    }
+                    srcCell.appendChild(node);
+                    srcCell.appendChild(document.createElement('br'));
+                }
             }
+            if (!srcCell.childNodes.length) srcCell.innerText = '–';
 
             const yearCell = cell(tr);
             const input = document.createElement('input');
@@ -373,6 +413,7 @@
 
         function updateRowState(tr, t) {
             tr.classList.toggle('flagged', !!t.flag);
+            tr.dataset.confidence = t.confidence || '';
             tr.classList.toggle('manual', t.yearSource == 'manual');
             tr.querySelector('.flag').innerText = t.yearSource == 'manual' ? 'manual' : (t.flag || '');
         }
@@ -401,6 +442,93 @@
                 console.warn('Could not save overrides', e);
             }
         }
+
+        // ---------- findings export / import ----------
+
+        async function loadPublishedFindings(pid) {
+            try {
+                const res = await fetch(`years/${pid}.json`, { cache: 'no-cache' });
+                if (!res.ok) return {};
+                const data = await res.json();
+                const out = {};
+                for (const t of data.tracks || []) if (t.findings) out[t.id] = t.findings;
+                return out;
+            } catch (e) {
+                return {};
+            }
+        }
+
+        let imported = null; // { playlistId, findings: { trackId: findings }, overrides: { trackId: year } }
+
+        function download(data, filename) {
+            const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = filename;
+            a.click();
+            URL.revokeObjectURL(a.href);
+        }
+
+        document.getElementById('export_findings').addEventListener('click', () => {
+            download({
+                format: 'hackster-findings',
+                version: 4,
+                playlistId,
+                exportedAt: new Date().toISOString(),
+                rule: 'year = first release of this song by the artist(s) on the card',
+                tracks: allTracks.map(t => ({
+                    position: t.position,
+                    id: t.id,
+                    name: t.name,
+                    rawName: t.rawName,
+                    artist: t.artist,
+                    artistNames: t.artistNames,
+                    isrc: t.isrc,
+                    albumName: t.albumName,
+                    albumType: t.albumType,
+                    spotifyYear: t.spotifyYear,
+                    year: t.year,
+                    yearSource: t.yearSource,
+                    confidence: t.confidence,
+                    flag: t.flag,
+                    override: Number.isFinite(overrides[t.id]) ? overrides[t.id] : null,
+                    duplicateOfPosition: t.duplicateOf ? t.duplicateOf.position : null,
+                    findings: t.findings || null,
+                })),
+            }, `hackster-findings-${playlistId}.json`);
+        });
+
+        document.getElementById('import_findings').addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            e.target.value = '';
+            if (!file) return;
+            const status = document.getElementById('findings_status');
+            try {
+                const data = JSON.parse(await file.text());
+                if (data.format != 'hackster-findings' || !Array.isArray(data.tracks)) throw new Error('not a findings file');
+                imported = { playlistId: data.playlistId, findings: {}, overrides: {} };
+                for (const t of data.tracks) {
+                    if (t.findings) imported.findings[t.id] = t.findings;
+                    if (Number.isFinite(t.override)) imported.overrides[t.id] = t.override;
+                }
+                if (data.playlistId && getPlaylistId(playlist_id_input.value) != data.playlistId) {
+                    playlist_id_input.value = data.playlistId;
+                }
+                status.innerText = `Loaded findings for ${Object.keys(imported.findings).length} tracks` +
+                    (data.version != 4 ? ' (old format, will be looked up again)' : '');
+            } catch (err) {
+                imported = null;
+                status.innerText = 'Could not read findings file: ' + err.message;
+            }
+        });
+
+        document.getElementById('clear_overrides').addEventListener('click', () => {
+            if (!confirm(`Remove all ${Object.keys(overrides).length} manual years for this playlist?`)) return;
+            overrides = {};
+            saveOverrides(playlistId, overrides);
+            allTracks.forEach(t => Years.applyYear(t, undefined));
+            renderTable();
+        });
 
         document.getElementById('export_overrides').addEventListener('click', () => {
             const blob = new Blob([JSON.stringify(overrides, null, 2)], { type: 'application/json' });
@@ -489,12 +617,13 @@
                         rawName: t.name,
                         artist: t.artists.map(artist => artist.name).join(', '),
                         primaryArtist: t.artists[0] ? t.artists[0].name : '',
+                        artistNames: t.artists.map(artist => artist.name),
+                        artistIds: t.artists.map(artist => artist.id),
                         isrc: (t.external_ids && t.external_ids.isrc) || null,
                         spotifyYear: parseInt((album.release_date || '').slice(0, 4), 10) || null,
                         albumName: album.name || '',
                         albumType: album.album_type || '',
-                        mbYear: null,
-                        mbSource: null,
+                        findings: null,
                         year: null,
                         yearSource: null,
                         flag: null,

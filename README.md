@@ -9,32 +9,41 @@ The mobile app can be built for Android using Flutter (iOS support may or may no
 
 ## How the years are determined
 
-The card generator prints the year the **recording** was first released, not the release year of the album the
-playlist version sits on. Remasters, deluxe editions, best-ofs and Christmas compilations would otherwise give years
-that are decades too late (Wham!'s "Last Christmas" on "Twenty Five" would say 2006 instead of 1984).
+**Rule:** a card shows the year in which **this artist first released this song**. That is the release year, not the
+recording year or a chart year.
 
-1. **MusicBrainz by ISRC.** Spotify delivers the ISRC of every track. The generator looks it up at
-   `musicbrainz.org/ws/2/isrc/<ISRC>` and takes the earliest `first-release-date` of the matching recordings.
-2. **MusicBrainz text search** if there is no ISRC or no match: artist + title, with suffixes like
-   "- Remastered 2010", "- Single Version", "- Mono" or "(feat. …)" removed. Only results with a score of 90+ whose
-   artist credit contains the Spotify artist are used. Live recordings only count if the Spotify title says "Live".
-3. **Spotify album year** as a last resort, as before. It is also used when MusicBrainz names a year after the album
-   year, because a recording can't be released after the album it is on; that row is highlighted.
+- Remasters, reissues, best-ofs, deluxe editions, re-recordings, live versions and edits by the same artist get the
+  year of the artist's first release of the song (Wham!'s "Last Christmas" on "Twenty Five" → 1984).
+- Covers get the year of this artist's version, never the original's.
+- Duets are their own act (Bing Crosby & The Andrews Sisters). A "feat." guest doesn't make a new act.
+- Classical and traditional pieces: the performer counts, not the composer.
+- Never later than the Spotify album the track is on, never before the artist's career started.
 
-Before printing, a review table shows every track with the Spotify year, the MusicBrainz year (linked to the
-recording) and the year that will be printed. Rows are highlighted when there was no MusicBrainz match, when the year
-came from the text search, when MusicBrainz says the recording is newer than the album, or when the gap is 10 years or
-more. Any year can be edited by hand; overrides are stored in the browser per playlist and can be exported and
-imported as JSON. Duplicates (same track, same ISRC, or same artist + title) are removed unless "Keep duplicates" is
-checked. "Skip year check" restores the old, fast behaviour.
+**Sources**, combined per track (`docs/years.js`):
 
-Limits:
+1. **MusicBrainz**: the ISRC from Spotify identifies the performing artists; then all recordings of the same song title
+   by exactly those artists are searched, and the earliest *official* release counts (bootlegs are often misdated).
+2. **Wikidata**: songs and singles of the artist with a publication date (only items whose performers are the card's
+   artists, so a cover never inherits the original's date).
+3. **Spotify catalogue**: the earliest non-compilation album or single of the same act with the same song title.
+4. **Deezer**: the same idea in a second catalogue (only in `tools/fetch-years.mjs`; the Deezer API can't be called
+   from a web page).
 
-- MusicBrainz treats a remaster as the same recording as the original. Remixes, live versions, edits and re-recordings
-  are separate recordings, and get their own year. That is intended.
-- The result is only as good as the MusicBrainz data. Classics are well covered; new or obscure releases often have no
-  ISRC there, so the search or the Spotify year is used and the row is highlighted.
-- MusicBrainz allows one request per second, so the first run of a large playlist takes several minutes
-  (436 tracks ≈ 8 minutes). Results are cached in the browser for 30 days, so later runs take seconds.
+The earliest year that **two sources confirm** (±1 year) wins → confidence *high*. One source only → *medium*.
+Sources that disagree → *conflict*. Nothing found → *low* (album year). Everything below *high* is highlighted in the
+review table; edit the year there to override it.
 
-Tests for the lookup logic: `node --test test/years.test.mjs` (Node 20+, no dependencies).
+**Running it for a playlist** (recommended for big playlists, runs from your computer with a proper User-Agent):
+
+    node tools/fetch-years.mjs <playlist id or link>
+
+Every answer is cached in `.cache/` right away and `docs/years/<playlistId>.json` is rewritten after every track, so
+an interrupted run continues where it stopped. Commit that file: the generator loads it automatically and only looks up
+tracks that are missing. In the generator, "Export findings" saves everything as JSON and "Load findings file" loads
+it again.
+
+**Limits:** songs from the 1940s and 1950s that are only available as later reissues are the weak spot: neither
+MusicBrainz nor Wikidata always knows the original single, and the catalogues only have the reissue. Those end up as
+*medium*, *conflict* or *low* and need a look.
+
+Tests: `node --test test/years.test.mjs` (Node 20+, no dependencies).
