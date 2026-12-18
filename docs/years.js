@@ -79,9 +79,19 @@ const Years = (() => {
 
     // ---------- localStorage cache ----------
 
+    // Browser: localStorage. Node (tools/fetch-years.mjs): a file-backed object with the same two methods.
+    const config = {
+        storage: typeof localStorage !== 'undefined' ? localStorage : null,
+        userAgent: null, // browsers can't set it; Node sends "Hackster/… (https://github.com/TheFreal/hackster)"
+    };
+
+    function configure(opts) {
+        Object.assign(config, opts);
+    }
+
     function cacheGet(key) {
         try {
-            const raw = localStorage.getItem(CACHE_PREFIX + key);
+            const raw = config.storage.getItem(CACHE_PREFIX + key);
             if (!raw) return undefined;
             const v = JSON.parse(raw);
             if (!v || typeof v.ts !== 'number' || Date.now() - v.ts > CACHE_TTL_MS) return undefined;
@@ -93,7 +103,7 @@ const Years = (() => {
 
     function cacheSet(key, value) {
         try {
-            localStorage.setItem(CACHE_PREFIX + key, JSON.stringify(Object.assign({}, value, { ts: Date.now() })));
+            config.storage.setItem(CACHE_PREFIX + key, JSON.stringify(Object.assign({}, value, { ts: Date.now() })));
         } catch (e) { /* storage full or disabled: just don't cache */ }
     }
 
@@ -112,7 +122,9 @@ const Years = (() => {
                 const wait = lastRequestAt + interval - Date.now();
                 if (wait > 0) await sleep(wait);
                 lastRequestAt = Date.now();
-                const res = await fetch(MB_BASE + path, { headers: { 'Accept': 'application/json' } });
+                const headers = { 'Accept': 'application/json' };
+                if (config.userAgent) headers['User-Agent'] = config.userAgent;
+                const res = await fetch(MB_BASE + path, { headers });
                 if (res.status === 429 || res.status === 503) {
                     // Rate limited (other clients on the same IP count too): slow down for the following requests.
                     interval = Math.min(interval * 1.5, MB_MAX_INTERVAL_MS);
@@ -158,6 +170,7 @@ const Years = (() => {
             title: r.title,
             date: officialDate(r),
             firstReleaseDate: r['first-release-date'] || '',
+            officialReleases: (r.releases || []).filter(rel => (!rel.status || rel.status === 'Official') && rel.date).length,
             disambiguation: r.disambiguation || '',
             credit: (r['artist-credit'] || []).map(c => ({
                 id: c.artist && c.artist.id, name: c.name || (c.artist && c.artist.name) || '', join: c.joinphrase || '',
@@ -248,6 +261,13 @@ const Years = (() => {
             if (minYear && y < minYear) { rejected.push({ id: r.id, year: y }); continue; }
             if (!best || y < best.year) best = { year: y, id: r.id, title: r.title };
         }
+        // How many official releases of matching recordings back the chosen year (same year).
+        if (best) {
+            best.support = 0;
+            for (const r of recordings) {
+                if (yearOf(r.date) === best.year && songKey(r.title) === want) best.support += Math.max(1, r.officialReleases || 0);
+            }
+        }
         return { best, rejected };
     }
 
@@ -310,8 +330,22 @@ const Years = (() => {
             f.mbYear = best.year;
             f.mbRecordingId = best.id;
             f.mbRecordingTitle = best.title;
+            f.support = best.support || 1;
         }
+        f.confidence = confidenceOf(f, track.spotifyYear);
         return { findings: f, allCached };
+    }
+
+    // high: performers identified via ISRC, the year is not after the album and is backed by at least two
+    //       official releases (or equals the album year); nothing was discarded as implausible.
+    // medium: performers via ISRC, but the year rests on a single release.
+    // low: performers matched by name, nothing found, or MusicBrainz contradicts the album year.
+    function confidenceOf(f, spotifyYear) {
+        if (!f.mbYear || f.artistSource !== 'isrc') return 'low';
+        if (spotifyYear && f.mbYear > spotifyYear) return 'low';
+        if (f.rejectedEarly && f.rejectedEarly.length) return 'medium';
+        if (f.mbYear === spotifyYear || (f.support || 0) >= 2) return 'high';
+        return 'medium';
     }
 
     // Fills track.mb (findings), mbYear, mbSource, mbId, mbError on each track.
@@ -344,6 +378,7 @@ const Years = (() => {
     }
 
     function setFindings(t, f) {
+        if (!f.confidence) f.confidence = confidenceOf(f, t.spotifyYear);
         t.mb = f;
         t.mbYear = f.mbYear;
         t.mbId = f.mbRecordingId;
@@ -370,6 +405,7 @@ const Years = (() => {
             else if (!t.mbYear) flags.push('song not found on MusicBrainz');
             if (t.yearSource === 'mb-name') flags.push('artist matched by name only, please check');
             if (t.mbYear && sy && t.mbYear > sy) flags.push(`MusicBrainz says ${t.mbYear}, after the album year: album year used`);
+            if (t.mb && t.mb.confidence === 'medium' && t.yearSource !== 'spotify') flags.push('backed by a single release only');
             if (t.mb && t.mb.rejectedEarly && t.mb.rejectedEarly.length) {
                 flags.push(`ignored ${t.mb.rejectedEarly.map(r => r.year).join(', ')} (before the artist's career)`);
             }
@@ -379,7 +415,7 @@ const Years = (() => {
     }
 
     return {
-        normalize, songTitle, songKey, officialDate, trackKey, dedupe, mainArtists, pickEarliest, minPlausibleYear,
+        configure, confidenceOf, normalize, songTitle, songKey, officialDate, trackKey, dedupe, mainArtists, pickEarliest, minPlausibleYear,
         resolveYears, setFindings, applyYear, findSong,
     };
 })();

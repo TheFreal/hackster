@@ -186,9 +186,12 @@
             const controller = new AbortController();
             cancelButton.hidden = false;
             cancelButton.onclick = () => controller.abort();
+            // Findings shipped with the site (docs/years/<playlistId>.json, made by tools/fetch-years.mjs) and a
+            // loaded findings file are used first; only tracks missing from both are looked up.
+            const known = Object.assign({}, await loadPublishedFindings(playlistId), imported ? imported.findings : {});
             const result = await Years.resolveYears(tracks, {
                 signal: controller.signal,
-                imported: imported ? imported.findings : {},
+                imported: known,
                 onProgress: (done, total, fromCache) => {
                     debug.innerText = `Checking years: ${done} / ${total} (from cache: ${fromCache})`;
                 },
@@ -358,7 +361,8 @@
                 a.rel = 'noopener';
                 a.innerText = t.mbYear;
                 mbCell.appendChild(a);
-                mbCell.appendChild(document.createTextNode(t.mbSource == 'isrc' ? ' (ISRC)' : ' (by name)'));
+                mbCell.appendChild(document.createTextNode((t.mbSource == 'isrc' ? ' (ISRC' : ' (by name') +
+                    (t.mb && t.mb.confidence ? ', ' + t.mb.confidence + ')' : ')')));
             } else {
                 mbCell.innerText = '–';
             }
@@ -416,6 +420,19 @@
         }
 
         // ---------- findings export / import ----------
+
+        async function loadPublishedFindings(pid) {
+            try {
+                const res = await fetch(`years/${pid}.json`, { cache: 'no-cache' });
+                if (!res.ok) return {};
+                const data = await res.json();
+                const out = {};
+                for (const t of data.tracks || []) if (t.musicbrainz) out[t.id] = t.musicbrainz;
+                return out;
+            } catch (e) {
+                return {};
+            }
+        }
 
         let imported = null; // { playlistId, findings: { trackId: findings }, overrides: { trackId: year } }
 

@@ -41,7 +41,7 @@ test('pickEarliest: same song, all artists, earliest, life-span bound', () => {
         rec('cover', 'Rockin\u2019 Around the Christmas Tree', '1957', ['someone-else']),
         rec('bad', 'Rockin\u2019 Around the Christmas Tree', '1930', ['bl']),
     ];
-    assert.deepEqual(Years.pickEarliest(recs, track, [{ id: 'bl' }], null).best, { year: 1930, id: 'bad', title: recs[4].title });
+    assert.deepEqual(Years.pickEarliest(recs, track, [{ id: 'bl' }], null).best, { year: 1930, id: 'bad', title: recs[4].title, support: 1 });
     const bounded = Years.pickEarliest(recs, track, [{ id: 'bl' }], 1956);
     assert.equal(bounded.best.year, 1958);
     assert.deepEqual(bounded.rejected, [{ id: 'bad', year: 1930 }]);
@@ -93,4 +93,14 @@ test('officialDate ignores bootlegs and promos', () => {
     assert.equal(Years.officialDate(r), '2021-10-22');
     assert.equal(Years.officialDate({ 'first-release-date': '1984' }), '1984');
     assert.equal(Years.officialDate({ releases: [{ status: 'Bootleg', date: '1999' }] }), '');
+});
+
+test('confidenceOf', () => {
+    const base = { mbYear: 1984, artistSource: 'isrc', rejectedEarly: [], support: 3 };
+    assert.equal(Years.confidenceOf(base, 2006), 'high');
+    assert.equal(Years.confidenceOf({ ...base, support: 1 }, 2006), 'medium');
+    assert.equal(Years.confidenceOf({ ...base, support: 1 }, 1984), 'high');
+    assert.equal(Years.confidenceOf({ ...base, artistSource: 'name' }, 2006), 'low');
+    assert.equal(Years.confidenceOf({ ...base, mbYear: 2010 }, 2006), 'low');
+    assert.equal(Years.confidenceOf({ ...base, rejectedEarly: [{ year: 1930 }] }, 2006), 'medium');
 });
