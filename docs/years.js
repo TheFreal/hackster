@@ -492,10 +492,12 @@ const Years = (() => {
         const isDb = s => s === 'musicbrainz' || s === 'wikidata';
         if (confirmed.length) {
             const c = confirmed[0];
-            // Spotify and Deezer often only carry reissues. If a database source has a clearly earlier year,
-            // trust that one but flag it.
+            // Spotify and Deezer often only carry reissues. If only they confirm and a database source has a
+            // clearly earlier year, trust the database but flag it. If a database source is part of the
+            // confirmed group, the group wins (e.g. a misdated MusicBrainz release against Wikidata + catalogues).
             const earlierDb = usable.filter(u => isDb(u.source) && u.year < c.year - 1).sort((a, b) => a.year - b.year)[0];
-            if (earlierDb) {
+            const groupHasDb = [c.source, ...c.with].some(isDb);
+            if (earlierDb && !groupHasDb) {
                 return { year: earlierDb.year, confidence: 'conflict', agreeing: [earlierDb.source], reason: 'sources disagree' };
             }
             return { year: c.year, confidence: 'high', agreeing: [c.source, ...c.with], reason: null };
@@ -573,7 +575,13 @@ const Years = (() => {
         return { done, total, fromCache };
     }
 
+    // The decision is recomputed from the stored source years, so improving the rules never needs new lookups.
     function setFindings(t, f) {
+        if (f && f.years) {
+            const mb = f.sources && f.sources.musicbrainz;
+            f.decision = decide(f.years, t.spotifyYear, mb ? mb.minYear : null);
+            if (f.decision.confidence === 'medium' && f.decision.agreeing[0] === 'musicbrainzByName') f.decision.confidence = 'low';
+        }
         t.findings = f;
         const mb = f.sources && f.sources.musicbrainz;
         t.mbId = mb && mb.mbRecordingId;

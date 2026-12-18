@@ -117,6 +117,9 @@ test('decide: two sources, single source, conflicts, bounds', () => {
     assert.equal(d.year, 2004); assert.equal(d.confidence, 'conflict'); // Wikidata is trusted more
     d = Years.decide({ musicbrainz: 2017, spotify: 2021 }, 2021, 2010);
     assert.equal(d.confidence, 'conflict');
+    // Misdated MusicBrainz release against Wikidata + catalogues
+    d = Years.decide({ musicbrainz: 2017, wikidata: 2021, spotify: 2021, deezer: 2021 }, 2021, null);
+    assert.equal(d.year, 2021); assert.equal(d.confidence, 'high');
     d = Years.decide({ musicbrainz: 2025 }, 2021, null); // after the album: ignored
     assert.equal(d.year, 2021); assert.equal(d.confidence, 'low');
     d = Years.decide({ musicbrainz: 1892, spotify: 1960 }, 1960, 1930); // before the career: ignored
