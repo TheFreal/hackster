@@ -587,6 +587,25 @@ const Years = (() => {
         t.mbId = mb && mb.mbRecordingId;
     }
 
+    // Smaller copy for docs/years/*.json: drops the raw MusicBrainz recording lists (kept in the local cache
+    // and in "Export findings"), keeps everything the decision and the review table need.
+    function slimFindings(f) {
+        if (!f || !f.sources) return f;
+        const mb = f.sources.musicbrainz;
+        return {
+            ...f,
+            sources: {
+                ...f.sources,
+                musicbrainz: mb && {
+                    ...mb,
+                    isrcRecordings: undefined,
+                    songRecordings: undefined,
+                    recordingsChecked: (mb.isrcRecordings || []).length + (mb.songRecordings || []).length,
+                },
+            },
+        };
+    }
+
     // ---------- final year + flags ----------
 
     const SOURCE_SHORT = { musicbrainz: 'MusicBrainz', musicbrainzByName: 'MusicBrainz (by name)', wikidata: 'Wikidata', spotify: 'Spotify', deezer: 'Deezer' };
@@ -621,7 +640,7 @@ const Years = (() => {
     }
 
     return {
-        decide, findAll, requiredSpotifyArtists, titleParts,
+        decide, findAll, slimFindings, requiredSpotifyArtists, titleParts,
         configure, confidenceOf, normalize, songTitle, songKey, officialDate, trackKey, dedupe, mainArtists, pickEarliest, minPlausibleYear,
         resolveYears, setFindings, applyYear, findSong,
     };

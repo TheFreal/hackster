@@ -153,10 +153,10 @@ function save() {
             confidence: t.confidence ?? null,
             flag: t.flag ?? null,
             duplicate: !keptIds.has(t.id),
-            findings: t.findings || null,
+            findings: Years.slimFindings(t.findings) || null,
         })),
     };
-    writeAtomic(outFile, JSON.stringify(out, null, 1) + '\n');
+    writeAtomic(outFile, JSON.stringify(out) + '\n');
 }
 
 const started = Date.now();
