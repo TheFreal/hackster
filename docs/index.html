@@ -102,6 +102,7 @@
         <div class="toolbar ui">
             <button id="export_findings" class="ui secondary">Export findings</button>
             <button id="export_overrides" class="ui secondary">Export overrides</button>
+            <button id="clear_overrides" class="ui secondary">Clear overrides</button>
             <label for="import_overrides" class="ui button secondary">Import overrides</label>
             <input type="file" id="import_overrides" accept="application/json,.json" hidden>
         </div>
@@ -519,6 +520,14 @@
                 imported = null;
                 status.innerText = 'Could not read findings file: ' + err.message;
             }
+        });
+
+        document.getElementById('clear_overrides').addEventListener('click', () => {
+            if (!confirm(`Remove all ${Object.keys(overrides).length} manual years for this playlist?`)) return;
+            overrides = {};
+            saveOverrides(playlistId, overrides);
+            allTracks.forEach(t => Years.applyYear(t, undefined));
+            renderTable();
         });
 
         document.getElementById('export_overrides').addEventListener('click', () => {
