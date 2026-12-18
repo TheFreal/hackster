@@ -18,7 +18,8 @@ that are decades too late (Wham!'s "Last Christmas" on "Twenty Five" would say 2
 2. **MusicBrainz text search** if there is no ISRC or no match: artist + title, with suffixes like
    "- Remastered 2010", "- Single Version", "- Mono" or "(feat. …)" removed. Only results with a score of 90+ whose
    artist credit contains the Spotify artist are used. Live recordings only count if the Spotify title says "Live".
-3. **Spotify album year** as a last resort, as before.
+3. **Spotify album year** as a last resort, as before. It is also used when MusicBrainz names a year after the album
+   year, because a recording can't be released after the album it is on; that row is highlighted.
 
 Before printing, a review table shows every track with the Spotify year, the MusicBrainz year (linked to the
 recording) and the year that will be printed. Rows are highlighted when there was no MusicBrainz match, when the year

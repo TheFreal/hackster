@@ -81,7 +81,8 @@ test('applyYear order and flags', () => {
     assert.equal(t.yearSource, 'mb-search'); assert.match(t.flag, /text search/);
 
     t = Years.applyYear({ spotifyYear: 2010, mbYear: 2015, mbSource: 'isrc' });
-    assert.match(t.flag, /after the album year/);
+    assert.equal(t.year, 2010); assert.equal(t.yearSource, 'spotify');
+    assert.match(t.flag, /after the album year/); assert.doesNotMatch(t.flag, /no MusicBrainz match/);
 
     t = Years.applyYear({ spotifyYear: 2010, mbYear: null, mbSource: null });
     assert.equal(t.year, 2010); assert.equal(t.yearSource, 'spotify'); assert.match(t.flag, /no MusicBrainz match/);

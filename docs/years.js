@@ -253,8 +253,12 @@ const Years = (() => {
     // Sets year, yearSource and flag. `override` is a number or undefined.
     function applyYear(t, override) {
         const sy = t.spotifyYear;
+        // A recording can't be first released after the album it is on, so such a match is ignored (but flagged).
+        const mbPlausible = t.mbYear && !(sy && t.mbYear > sy);
         if (Number.isFinite(override)) {
             t.year = override; t.yearSource = 'manual';
+        } else if (!mbPlausible) {
+            t.year = sy; t.yearSource = 'spotify';
         } else if (t.mbYear && t.mbSource === 'isrc') {
             t.year = t.mbYear; t.yearSource = 'mb-isrc';
         } else if (t.mbYear && t.mbSource === 'search') {
@@ -264,9 +268,9 @@ const Years = (() => {
         }
         const flags = [];
         if (t.yearSource !== 'manual') {
-            if (t.yearSource === 'spotify') flags.push(t.mbError ? 'MusicBrainz error: ' + t.mbError : 'no MusicBrainz match');
+            if (t.yearSource === 'spotify' && !t.mbYear) flags.push(t.mbError ? 'MusicBrainz error: ' + t.mbError : 'no MusicBrainz match');
             if (t.yearSource === 'mb-search') flags.push('found by text search, please check');
-            if (t.mbYear && sy && t.mbYear > sy) flags.push('MusicBrainz year is after the album year, probably a wrong match');
+            if (t.mbYear && sy && t.mbYear > sy) flags.push(`MusicBrainz says ${t.mbYear}, after the album year: probably a wrong match, album year used`);
             if (t.mbYear && sy && sy - t.mbYear >= BIG_GAP_YEARS) flags.push(`${sy - t.mbYear} years older than the album`);
         }
         t.flag = flags.length ? flags.join('; ') : null;
