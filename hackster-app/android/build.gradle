@@ -1,20 +1,8 @@
-buildscript {
-    ext.kotlin_version = '1.7.10'
-    repositories {
-        google()
-        mavenCentral()
-    }
-
-    dependencies {
-        classpath 'com.android.tools.build:gradle:7.4.2'
-        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
-    }
-}
-
 allprojects {
     repositories {
         google()
         mavenCentral()
+        maven { url "https://jitpack.io" }
     }
 }
 
@@ -28,4 +16,22 @@ subprojects {
 
 tasks.register("clean", Delete) {
     delete rootProject.buildDir
+}
+
+// Older Flutter plugins (spotify_sdk, wakelock, ...) predate AGP 8 and don't declare a
+// namespace; fall back to the package attribute of their AndroidManifest.xml.
+subprojects { sub ->
+    sub.plugins.withId("com.android.library") {
+        sub.android {
+            if (namespace == null) {
+                def manifest = sub.file("src/main/AndroidManifest.xml")
+                if (manifest.exists()) {
+                    def pkg = new XmlSlurper().parse(manifest).@package.text()
+                    namespace = pkg ?: sub.group.toString()
+                } else {
+                    namespace = sub.group.toString()
+                }
+            }
+        }
+    }
 }
