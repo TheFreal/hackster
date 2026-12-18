@@ -34,25 +34,97 @@
         <label for="colors_full" class="ui">Full</label>
         <input type="radio" id="colors_eco" name="colors" value="economy" class="ui">
         <label for="colors_eco" class="ui">Lite</label>
+        <input type="radio" id="colors_xmas" name="colors" value="xmas" class="ui">
+        <label for="colors_xmas" class="ui">Lite Christmas</label>
+    </div>
+
+    <details id="alignment" class="ui">
+        <summary class="ui">Back side alignment</summary>
+        <p class="ui note">
+            Print at 100% scale ("Default" margins, no "fit to page"), double-sided, flip on long edge.
+            If the backs are still shifted on your printer, print one test sheet, measure how far the backs are off
+            and enter the correction here (positive = move backs right / down).
+        </p>
+        <label class="ui">Right <input type="number" id="offset_x" step="0.5" value="0" class="ui"> mm</label>
+        <label class="ui">Down <input type="number" id="offset_y" step="0.5" value="0" class="ui"> mm</label>
+    </details>
+
+    <div id="options" class="ui">
+        <input type="checkbox" id="skip_years" class="ui">
+        <label for="skip_years" class="ui">Skip year check (fast, uses album years like before)</label>
     </div>
 
     <button id="generate" class="ui">Generate</button>
     <p id="debug" class="ui"></p>
+    <button id="cancel" class="ui secondary" hidden>Cancel year check</button>
+
+    <section id="review" class="ui" hidden>
+        <h2 class="ui">Check years</h2>
+        <p class="ui note">
+            Years come from the first release of the recording on MusicBrainz (looked up by ISRC, text search as
+            fallback), otherwise from the Spotify album. Remasters count as the original recording; live versions,
+            remixes, edits and re-recordings are separate recordings. Highlighted rows deserve a look. Edit a year
+            to override it; overrides are saved in this browser.
+        </p>
+        <p id="summary" class="ui"></p>
+        <details id="dupes" class="ui" hidden>
+            <summary></summary>
+            <ul></ul>
+        </details>
+        <div class="toolbar ui">
+            <label class="ui"><input type="radio" name="filter" value="all" checked> All</label>
+            <label class="ui"><input type="radio" name="filter" value="flagged"> Only flagged</label>
+            <label class="ui"><input type="radio" name="filter" value="changed"> Only changed (Spotify &ne; printed)</label>
+            <label class="ui"><input type="checkbox" id="keep_dupes"> Keep duplicates</label>
+        </div>
+        <table id="review_table" class="ui">
+            <thead>
+                <tr>
+                    <th>#</th>
+                    <th>Title / Artist</th>
+                    <th>Album</th>
+                    <th>Spotify</th>
+                    <th>MusicBrainz</th>
+                    <th>Year</th>
+                    <th>Note</th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+        <div class="toolbar ui">
+            <button id="export_overrides" class="ui secondary">Export overrides</button>
+            <label for="import_overrides" class="ui button secondary">Import overrides</label>
+            <input type="file" id="import_overrides" accept="application/json,.json" hidden>
+        </div>
+        <button id="print" class="ui">Print cards</button>
+    </section>
+
     <div id="cards"></div>
 
-
-
+    <script src="years.js"></script>
     <script>
-
         const generate = document.getElementById('generate');
         const playlist_id_input = document.getElementById('playlist_id');
+        const debug = document.getElementById('debug');
+        const cancelButton = document.getElementById('cancel');
+        const review = document.getElementById('review');
+        const tbody = document.querySelector('#review_table tbody');
+        const keepDupes = document.getElementById('keep_dupes');
 
         var images = [];
+
+        // State of the current run
+        let playlistId = null;
+        let allTracks = [];      // every playable track, playlist order
+        let keptTracks = [];     // without duplicates
+        let removedDupes = [];
+        let skippedCount = 0;
+        let overrides = {};
 
         generate.addEventListener('click', async () => {
 
             document.getElementById("cards").innerHTML = "";
-
+            review.hidden = true;
             images = [];
 
             var id = getPlaylistId(playlist_id_input.value);
@@ -60,62 +132,136 @@
             console.log(id);
 
             if (id == null) {
-                document.getElementById("debug").innerHTML = "Invalid playlist ID";
+                debug.innerHTML = "Invalid playlist ID";
                 return;
-            } else {
-                document.getElementById("debug").innerHTML = "Loading...";
-                generate.disabled = true;
             }
+            debug.innerHTML = "Loading...";
+            generate.disabled = true;
 
-            const tracks = await fetchPlaylistTracks(`https://api.spotify.com/v1/playlists/${id}/tracks`);
+            try {
+                playlistId = id;
+                const result = await fetchPlaylistTracks(id);
+                allTracks = result.tracks;
+                skippedCount = result.skipped;
+                if (allTracks.length == 0) {
+                    debug.innerHTML = "No tracks found. Make sure the playlist is public and not empty.";
+                    return;
+                }
 
-            generate.disabled = false;
-            document.getElementById("debug").innerHTML = "";
+                const { kept, removed } = Years.dedupe(allTracks);
+                keptTracks = kept;
+                removedDupes = removed;
+                overrides = loadOverrides(playlistId);
 
-            var fronts, pgbreak1, pgbreak2, backs, front, back, batch;
+                if (!document.getElementById("skip_years").checked) {
+                    // Kept tracks first, so a cancel still covers what gets printed by default.
+                    await checkYears(kept.concat(removed));
+                }
 
-            if (document.getElementById("size_a4").checked && !document.getElementById("size_a3").checked) {
-                batch = 15;
-            } else if (document.getElementById("size_a3").checked && !document.getElementById("size_a4").checked) {
-                batch = 35;
+                allTracks.forEach(t => Years.applyYear(t, overrides[t.id]));
+                debug.innerHTML = "";
+                showReview();
+            } catch (e) {
+                console.error(e);
+                debug.innerText = "Error: " + (e.message || e);
+            } finally {
+                generate.disabled = false;
+                cancelButton.hidden = true;
             }
+        });
+
+        async function checkYears(tracks) {
+            const controller = new AbortController();
+            cancelButton.hidden = false;
+            cancelButton.onclick = () => controller.abort();
+            const result = await Years.resolveYears(tracks, {
+                signal: controller.signal,
+                onProgress: (done, total, fromCache) => {
+                    debug.innerText = `Checking years: ${done} / ${total} (from cache: ${fromCache})`;
+                },
+            });
+            cancelButton.hidden = true;
+            return result;
+        }
+
+        document.getElementById('print').addEventListener('click', () => {
+            renderAndPrint(currentTracks());
+        });
+
+        function currentTracks() {
+            return keepDupes.checked ? allTracks : keptTracks;
+        }
+
+        // Sheet geometry in millimetres. Cards sit on a fixed grid that is centred on the page, so the cut lines
+        // of fronts and backs are identical. Backs are mirrored column by column (long-edge flip), including on a
+        // partially filled last sheet.
+        const CARD_MM = 53;
+        const PAGE_MARGIN_MM = 10;
+        const SHEETS = {
+            a4: { size: 'A4', cols: 3, rows: 5 },
+            a3: { size: 'A3', cols: 5, rows: 7 },
+        };
+
+        function setPageStyle(sheet, offsetX, offsetY) {
+            let style = document.getElementById('page_style');
+            if (!style) {
+                style = document.createElement('style');
+                style.id = 'page_style';
+                document.head.appendChild(style);
+            }
+            style.textContent = `
+                @page { size: ${sheet.size} portrait; margin: ${PAGE_MARGIN_MM}mm; }
+                .sheet { grid-template-columns: repeat(${sheet.cols}, ${CARD_MM}mm); grid-auto-rows: ${CARD_MM}mm; }
+                .sheet.backs { transform: translate(${offsetX}mm, ${offsetY}mm); }
+            `;
+        }
+
+        function renderAndPrint(tracks) {
+            const cardsNode = document.getElementById("cards");
+            cardsNode.innerHTML = "";
+            images = [];
+
+            const sheet = document.getElementById("size_a3").checked ? SHEETS.a3 : SHEETS.a4;
+            const batch = sheet.cols * sheet.rows;
+            const offsetX = parseFloat(localStorageGet('hackster:offset_x')) || 0;
+            const offsetY = parseFloat(localStorageGet('hackster:offset_y')) || 0;
+            setPageStyle(sheet, offsetX, offsetY);
+
+            const colorMode = document.querySelector('input[name="colors"]:checked').value;
+            let fronts, backs;
 
             tracks.forEach(function (track, index) {
-                if (index % batch == 0) {
+                const slot = index % batch;
+                if (slot == 0) {
                     fronts = document.createElement("div");
-                    pgbreak1 = document.createElement("div");
                     backs = document.createElement("div");
-                    pgbreak2 = document.createElement("div");
-                    fronts.classList.add("fronts");
+                    fronts.classList.add("sheet", "fronts");
+                    backs.classList.add("sheet", "backs");
+                    const pgbreak1 = document.createElement("div");
+                    const pgbreak2 = document.createElement("div");
                     pgbreak1.classList.add("pagebreak");
-                    backs.classList.add("backs");
                     pgbreak2.classList.add("pagebreak");
+                    cardsNode.append(fronts, pgbreak1, backs, pgbreak2);
                 }
-                front = buildCardFront(removeParentheses(track.name), track.artist, track.year);
-                back = buildCardBack(track.id);
+                const row = Math.floor(slot / sheet.cols) + 1;
+                const col = slot % sheet.cols + 1;
+
+                const front = buildCardFront(track.name, track.artist, track.year);
+                front.style.gridArea = `${row} / ${col}`;
+                const back = buildCardBack(track.id);
+                back.style.gridArea = `${row} / ${sheet.cols - col + 1}`;
+
+                if (colorMode != "full") {
+                    front.classList.add("lite");
+                    back.classList.add("lite");
+                }
+                if (colorMode == "xmas") {
+                    front.classList.add("xmas");
+                    back.classList.add("xmas");
+                }
                 fronts.appendChild(front);
                 backs.appendChild(back);
-                if (index % batch == batch - 1 || index == tracks.length - 1) {
-                    document.getElementById("cards").appendChild(fronts);
-                    document.getElementById("cards").appendChild(pgbreak1);
-                    document.getElementById("cards").appendChild(backs);
-                    document.getElementById("cards").appendChild(pgbreak2);
-                }
             });
-
-            if (document.getElementById("colors_full").checked && !document.getElementById("colors_eco").checked) {
-                // cleanup "lite" class from all cards, just in case
-                var lites = document.getElementsByClassName("lite");
-                for (var i = 0; i < lites.length; i++) {
-                    lites[i].classList.remove("lite");
-                }
-            } else if (document.getElementById("colors_eco").checked && !document.getElementById("colors_full").checked) {
-                // add "lite" class to all cards
-                var cards = document.getElementsByClassName("card");
-                for (var i = 0; i < cards.length; i++) {
-                    cards[i].classList.add("lite");
-                }
-            }
 
             Promise.all(images.map(img => new Promise((resolve, reject) => {
                 img.onload = resolve;
@@ -125,7 +271,165 @@
             }).catch(() => {
                 alert("Error creating QR codes");
             });
+        }
+
+        function localStorageGet(key) {
+            try { return localStorage.getItem(key); } catch (e) { return null; }
+        }
+
+        ['offset_x', 'offset_y'].forEach(id => {
+            const input = document.getElementById(id);
+            input.value = parseFloat(localStorageGet('hackster:' + id)) || 0;
+            input.addEventListener('change', () => {
+                try { localStorage.setItem('hackster:' + id, String(parseFloat(input.value) || 0)); } catch (e) { }
+            });
         });
+
+        // ---------- review table ----------
+
+        function showReview() {
+            const dupes = document.getElementById('dupes');
+            const parts = [`${keptTracks.length} tracks`];
+            if (removedDupes.length) parts.push(`${removedDupes.length} duplicates removed`);
+            if (skippedCount) parts.push(`${skippedCount} skipped (local files or unavailable)`);
+            document.getElementById('summary').innerText = parts.join(', ');
+
+            dupes.hidden = removedDupes.length == 0;
+            dupes.querySelector('summary').innerText = `${removedDupes.length} duplicates removed`;
+            const ul = dupes.querySelector('ul');
+            ul.innerHTML = '';
+            removedDupes.forEach(t => {
+                const li = document.createElement('li');
+                li.innerText = `#${t.position} ${t.artist} – ${t.rawName} [${t.year}] (same as #${t.duplicateOf.position} ${t.duplicateOf.rawName} [${t.duplicateOf.year}])`;
+                ul.appendChild(li);
+            });
+
+            renderTable();
+            review.hidden = false;
+        }
+
+        function renderTable() {
+            const filter = document.querySelector('input[name="filter"]:checked').value;
+            tbody.innerHTML = '';
+            currentTracks().forEach(t => {
+                if (filter == 'flagged' && !t.flag) return;
+                if (filter == 'changed' && t.year == t.spotifyYear) return;
+                tbody.appendChild(buildRow(t));
+            });
+        }
+
+        function cell(tr, text) {
+            const td = document.createElement('td');
+            if (text != null) td.innerText = text;
+            tr.appendChild(td);
+            return td;
+        }
+
+        function buildRow(t) {
+            const tr = document.createElement('tr');
+            cell(tr, t.position);
+            const titleCell = cell(tr);
+            const b = document.createElement('strong');
+            b.innerText = t.rawName;
+            titleCell.appendChild(b);
+            titleCell.appendChild(document.createElement('br'));
+            titleCell.appendChild(document.createTextNode(t.artist));
+            cell(tr, `${t.albumName} (${t.albumType})`);
+            cell(tr, t.spotifyYear);
+
+            const mbCell = cell(tr);
+            if (t.mbYear) {
+                const a = document.createElement('a');
+                a.href = `https://musicbrainz.org/recording/${t.mbId}`;
+                a.target = '_blank';
+                a.rel = 'noopener';
+                a.innerText = t.mbYear;
+                mbCell.appendChild(a);
+                mbCell.appendChild(document.createTextNode(t.mbSource == 'isrc' ? ' (ISRC)' : ' (search)'));
+            } else {
+                mbCell.innerText = '–';
+            }
+
+            const yearCell = cell(tr);
+            const input = document.createElement('input');
+            input.type = 'number';
+            input.min = 1800;
+            input.max = new Date().getFullYear();
+            input.value = t.year;
+            input.addEventListener('change', () => {
+                const v = parseInt(input.value, 10);
+                if (Number.isFinite(v)) overrides[t.id] = v; else delete overrides[t.id];
+                saveOverrides(playlistId, overrides);
+                Years.applyYear(t, overrides[t.id]);
+                input.value = t.year;
+                updateRowState(tr, t);
+            });
+            yearCell.appendChild(input);
+
+            cell(tr).classList.add('flag');
+            updateRowState(tr, t);
+            return tr;
+        }
+
+        function updateRowState(tr, t) {
+            tr.classList.toggle('flagged', !!t.flag);
+            tr.classList.toggle('manual', t.yearSource == 'manual');
+            tr.querySelector('.flag').innerText = t.yearSource == 'manual' ? 'manual' : (t.flag || '');
+        }
+
+        document.querySelectorAll('input[name="filter"]').forEach(r => r.addEventListener('change', renderTable));
+        keepDupes.addEventListener('change', renderTable);
+
+        // ---------- overrides ----------
+
+        function overridesKey(pid) {
+            return 'hackster:overrides:' + pid;
+        }
+
+        function loadOverrides(pid) {
+            try {
+                return JSON.parse(localStorage.getItem(overridesKey(pid))) || {};
+            } catch (e) {
+                return {};
+            }
+        }
+
+        function saveOverrides(pid, data) {
+            try {
+                localStorage.setItem(overridesKey(pid), JSON.stringify(data));
+            } catch (e) {
+                console.warn('Could not save overrides', e);
+            }
+        }
+
+        document.getElementById('export_overrides').addEventListener('click', () => {
+            const blob = new Blob([JSON.stringify(overrides, null, 2)], { type: 'application/json' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = `hackster-overrides-${playlistId}.json`;
+            a.click();
+            URL.revokeObjectURL(a.href);
+        });
+
+        document.getElementById('import_overrides').addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            e.target.value = '';
+            if (!file) return;
+            try {
+                const data = JSON.parse(await file.text());
+                for (const [trackId, year] of Object.entries(data)) {
+                    const y = parseInt(year, 10);
+                    if (Number.isFinite(y)) overrides[trackId] = y;
+                }
+                saveOverrides(playlistId, overrides);
+                allTracks.forEach(t => Years.applyYear(t, overrides[t.id]));
+                renderTable();
+            } catch (err) {
+                alert('Could not read overrides file: ' + err.message);
+            }
+        });
+
+        // ---------- Spotify ----------
 
         async function getToken() {
             const response = await fetch('https://accounts.spotify.com/api/token', {
@@ -148,52 +452,61 @@
 
             // The input is a playlist link.
             // Extract the playlist ID from the link.
-            const uri = new URL(input);
-            const path = uri.pathname;
-            const playlistId = path.substring(path.lastIndexOf("/") + 1);
-            return playlistId;
+            try {
+                const uri = new URL(input);
+                const path = uri.pathname;
+                const playlistId = path.substring(path.lastIndexOf("/") + 1);
+                return playlistId.match(/^[0-9a-zA-Z]{22}$/) ? playlistId : null;
+            } catch (e) {
+                return null;
+            }
         }
 
-        // Function to recursively fetch all pages of playlist tracks
-        async function fetchPlaylistTracks(url, tracks = []) {
+        // Fetches all pages of GET /playlists/{id}/items (the /tracks endpoint was removed in Feb 2026).
+        // Returns { tracks, skipped }.
+        async function fetchPlaylistTracks(playlistId) {
             const token = await getToken();
-            return await fetch(url, {
-                headers: {
-                    "Authorization": "Bearer " + token
+            let url = `https://api.spotify.com/v1/playlists/${playlistId}/items?limit=100`;
+            const tracks = [];
+            let skipped = 0;
+            let position = 0;
+            while (url) {
+                const response = await fetch(url, { headers: { "Authorization": "Bearer " + token } });
+                if (!response.ok) throw new Error(`Spotify HTTP ${response.status}`);
+                const data = await response.json();
+                for (const entry of data.items || []) {
+                    position++;
+                    const t = entry.item ?? entry.track;
+                    if (!t || !t.id || entry.is_local || t.is_local || t.type !== 'track') {
+                        skipped++;
+                        continue;
+                    }
+                    const album = t.album || {};
+                    tracks.push({
+                        position,
+                        id: t.id,
+                        name: removeParentheses(t.name.split(' - ')[0]),
+                        rawName: t.name,
+                        artist: t.artists.map(artist => artist.name).join(', '),
+                        primaryArtist: t.artists[0] ? t.artists[0].name : '',
+                        isrc: (t.external_ids && t.external_ids.isrc) || null,
+                        spotifyYear: parseInt((album.release_date || '').slice(0, 4), 10) || null,
+                        albumName: album.name || '',
+                        albumType: album.album_type || '',
+                        mbYear: null,
+                        mbSource: null,
+                        year: null,
+                        yearSource: null,
+                        flag: null,
+                    });
                 }
-            })
-                .then(response => response.json())
-                .then(data => {
-                    // filter everything from a compilation
-                    let filtered = data.items.filter(item => item.track.album.album_type != "compilation")
-                    if (filtered.length == 0) {
-                        alert("No tracks found. Make sure the playlist is not empty and does not contain only compilations.");
-                        return;
-                    }
-                    if (filtered.length < data.items.length) {
-                        document.getElementById("debug").innerHTML = "Loading...<br>Note: Compilatiions will be excluded, as they do not have accurate release dates.";
-                    }
-                    // Extract the relevant information from the response
-                    const items = filtered.map(item => ({
-                        id: item.track.id,
-                        name: item.track.name.split(' - ')[0],
-                        artist: item.track.artists.map(artist => artist.name).join(', '),
-                        year: item.track.album.release_date.split('-')[0],
-                    }));
-
-                    // Concatenate the extracted tracks to the existing list
-                    tracks = tracks.concat(items);
-
-                    // Check if there are more pages to fetch
-                    if (data.next) {
-                        // Recursively fetch the next page
-                        return fetchPlaylistTracks(data.next, tracks);
-                    } else {
-                        // Return the final list of tracks when all pages have been fetched
-                        return tracks;
-                    }
-                });
+                debug.innerText = `Loading... ${position} tracks`;
+                url = data.next;
+            }
+            return { tracks, skipped };
         }
+
+        // ---------- cards ----------
 
         function buildCardFront(name, artist, year) {
             const card = document.createElement("div");
