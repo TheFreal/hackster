@@ -431,7 +431,7 @@
         document.getElementById('export_findings').addEventListener('click', () => {
             download({
                 format: 'hackster-findings',
-                version: 2,
+                version: 3,
                 playlistId,
                 exportedAt: new Date().toISOString(),
                 rule: 'year = first release of this song by the artist(s) on the card',
@@ -473,7 +473,7 @@
                     playlist_id_input.value = data.playlistId;
                 }
                 status.innerText = `Loaded findings for ${Object.keys(imported.findings).length} tracks` +
-                    (data.version != 2 ? ' (old format, will be looked up again)' : '');
+                    (data.version != 3 ? ' (old format, will be looked up again)' : '');
             } catch (err) {
                 imported = null;
                 status.innerText = 'Could not read findings file: ' + err.message;

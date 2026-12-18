@@ -16,9 +16,9 @@ const Years = (() => {
 
     const MB_BASE = 'https://musicbrainz.org/ws/2';
     const MB_MIN_INTERVAL_MS = 1100;          // MusicBrainz allows 1 request/second per IP
-    const MB_BACKOFF_MS = [2000, 4000, 8000]; // on 429 and 5xx (503 = rate limited)
+    const MB_BACKOFF_MS = [2000, 4000, 8000, 16000, 30000]; // on 429 and 5xx (503 = rate limited)
     const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-    const CACHE_PREFIX = 'hackster:mb2:';
+    const CACHE_PREFIX = 'hackster:mb3:';
 
     // ---------- text helpers ----------
 
@@ -134,12 +134,22 @@ const Years = (() => {
         return '"' + s.replace(/[\\"]/g, '\\$&') + '"';
     }
 
+    // Release date of a recording, counting only official releases. Bootlegs and promos are often misdated
+    // (e.g. a "2017" bootleg of a 2021 song). Falls back to first-release-date when no release list is known.
+    function officialDate(r) {
+        const releases = r.releases || [];
+        if (!releases.length) return r['first-release-date'] || '';
+        const dates = releases.filter(rel => !rel.status || rel.status === 'Official').map(rel => rel.date).filter(Boolean).sort();
+        return dates[0] || '';
+    }
+
     // Compact form of a MusicBrainz recording, as kept in cache and export.
     function compactRecording(r) {
         return {
             id: r.id,
             title: r.title,
-            date: r['first-release-date'] || '',
+            date: officialDate(r),
+            firstReleaseDate: r['first-release-date'] || '',
             disambiguation: r.disambiguation || '',
             credit: (r['artist-credit'] || []).map(c => ({
                 id: c.artist && c.artist.id, name: c.name || (c.artist && c.artist.name) || '', join: c.joinphrase || '',
@@ -169,7 +179,7 @@ const Years = (() => {
 
     function lookupIsrc(isrc) {
         return cached('isrc:' + isrc, async () => {
-            const data = await mbFetch('/isrc/' + encodeURIComponent(isrc) + '?fmt=json&inc=artist-credits');
+            const data = await mbFetch('/isrc/' + encodeURIComponent(isrc) + '?fmt=json&inc=artist-credits+releases');
             return ((data && data.recordings) || []).map(compactRecording);
         });
     }
@@ -235,7 +245,7 @@ const Years = (() => {
 
     // Finds everything for one track. Returns a plain, JSON-serialisable findings object.
     async function findSong(track) {
-        const f = { version: 2, artists: [], artistSource: null, isrcRecordings: [], songRecordings: [],
+        const f = { version: 3, artists: [], artistSource: null, isrcRecordings: [], songRecordings: [],
             minYear: null, mbYear: null, mbRecordingId: null, mbRecordingTitle: null, rejectedEarly: [], error: null };
         let allCached = true;
         const use = r => { allCached = allCached && r.cached; return r.value; };
@@ -307,7 +317,7 @@ const Years = (() => {
             if (opts.signal && opts.signal.aborted) break;
             t.mbError = null;
             try {
-                let f = imported[t.id] && imported[t.id].version === 2 ? imported[t.id] : null;
+                let f = imported[t.id] && imported[t.id].version === 3 ? imported[t.id] : null;
                 if (f) {
                     fromCache++;
                 } else {
@@ -361,7 +371,7 @@ const Years = (() => {
     }
 
     return {
-        normalize, songTitle, songKey, trackKey, dedupe, mainArtists, pickEarliest, minPlausibleYear,
+        normalize, songTitle, songKey, officialDate, trackKey, dedupe, mainArtists, pickEarliest, minPlausibleYear,
         resolveYears, setFindings, applyYear, findSong,
     };
 })();

@@ -86,3 +86,11 @@ test('applyYear: override, MusicBrainz capped by album year, flags', () => {
     t = Years.applyYear({ spotifyYear: 2010, mbYear: null, mb: { artists: [], rejectedEarly: [] } });
     assert.equal(t.year, 2010); assert.match(t.flag, /artist not found/);
 });
+
+test('officialDate ignores bootlegs and promos', () => {
+    const r = { 'first-release-date': '2017-11-10', releases: [
+        { status: 'Bootleg', date: '2017-11-10' }, { status: 'Official', date: '2021-10-22' }, { status: 'Promotion', date: '2021-10-01' } ] };
+    assert.equal(Years.officialDate(r), '2021-10-22');
+    assert.equal(Years.officialDate({ 'first-release-date': '1984' }), '1984');
+    assert.equal(Years.officialDate({ releases: [{ status: 'Bootleg', date: '1999' }] }), '');
+});
