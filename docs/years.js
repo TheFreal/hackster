@@ -16,6 +16,7 @@ const Years = (() => {
 
     const MB_BASE = 'https://musicbrainz.org/ws/2';
     const MB_MIN_INTERVAL_MS = 1100;          // MusicBrainz allows 1 request/second per IP
+    const MB_MAX_INTERVAL_MS = 5000;
     const MB_BACKOFF_MS = [2000, 4000, 8000, 16000, 30000]; // on 429 and 5xx (503 = rate limited)
     const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
     const CACHE_PREFIX = 'hackster:mb3:';
@@ -99,18 +100,25 @@ const Years = (() => {
     // ---------- MusicBrainz request queue ----------
 
     let lastRequestAt = 0;
+    let interval = MB_MIN_INTERVAL_MS;
     let queue = Promise.resolve();
     const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-    // Strictly sequential, at least MB_MIN_INTERVAL_MS between the start of two requests.
+    // Strictly sequential, at least MB_MIN_INTERVAL_MS between the start of two requests (more after 503s).
     // Browsers can't set User-Agent; they send Origin and Referer, which identify the generator page.
     function mbFetch(path) {
         const run = async () => {
             for (let attempt = 0; ; attempt++) {
-                const wait = lastRequestAt + MB_MIN_INTERVAL_MS - Date.now();
+                const wait = lastRequestAt + interval - Date.now();
                 if (wait > 0) await sleep(wait);
                 lastRequestAt = Date.now();
                 const res = await fetch(MB_BASE + path, { headers: { 'Accept': 'application/json' } });
+                if (res.status === 429 || res.status === 503) {
+                    // Rate limited (other clients on the same IP count too): slow down for the following requests.
+                    interval = Math.min(interval * 1.5, MB_MAX_INTERVAL_MS);
+                } else {
+                    interval = Math.max(MB_MIN_INTERVAL_MS, interval * 0.97);
+                }
                 if ((res.status === 429 || res.status >= 500) && attempt < MB_BACKOFF_MS.length) {
                     await sleep(MB_BACKOFF_MS[attempt]);
                     continue;
