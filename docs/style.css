@@ -347,6 +347,10 @@ label.button:hover {
     color: #4DFFDF;
 }
 
+#review_table tr.verified:not(.flagged) td.flag {
+    color: #bbbbbb;
+}
+
 @media print {
 
     body {
