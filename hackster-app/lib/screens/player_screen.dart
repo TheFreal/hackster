@@ -89,76 +89,78 @@ class _PlayerScreenState extends State<PlayerScreen>
       curve: Curves.easeInOut,
       color: widget.isPaused ? NeonColors.surface : NeonColors.deep,
       child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(32, 0, 32, 32),
-          child: Column(
-            children: [
-              const Spacer(flex: 3),
-              SizedBox(
-                width: ring,
-                height: ring,
-                child: AnimatedBuilder(
-                  animation: _pulse,
-                  builder: (context, child) => CustomPaint(
-                    painter: _PulsePainter(
-                      phase: _reduceMotion ? null : _pulse.value,
-                      progress: _progress(),
+        child: NeonContent(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(32, 0, 32, 32),
+            child: Column(
+              children: [
+                const Spacer(flex: 3),
+                SizedBox(
+                  width: ring,
+                  height: ring,
+                  child: AnimatedBuilder(
+                    animation: _pulse,
+                    builder: (context, child) => CustomPaint(
+                      painter: _PulsePainter(
+                        phase: _reduceMotion ? null : _pulse.value,
+                        progress: _progress(),
+                      ),
+                      child: child,
                     ),
-                    child: child,
-                  ),
-                  child: Center(
-                    child: _PlayPauseButton(
-                      size: ring * 0.65,
-                      isPaused: widget.isPaused,
-                      onPressed: widget.onToggle,
+                    child: Center(
+                      child: _PlayPauseButton(
+                        size: ring * 0.65,
+                        isPaused: widget.isPaused,
+                        onPressed: widget.onToggle,
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const Spacer(flex: 2),
-              const Text(
-                'Place it in your timeline',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontFamily: NeonFonts.display,
-                  fontSize: 24,
-                  color: NeonColors.text,
-                ),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Flip the card when everyone has guessed.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 14,
-                  height: 1.6,
-                  color: NeonColors.textMuted,
-                ),
-              ),
-              const Spacer(flex: 2),
-              Row(
-                children: [
-                  NeonRoundButton(
-                    tooltip: 'Restart song',
-                    onPressed: widget.onRestart,
-                    child: const Icon(Icons.replay_rounded, size: 24),
+                const Spacer(flex: 2),
+                const Text(
+                  'Place it in your timeline',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: NeonFonts.display,
+                    fontSize: 24,
+                    color: NeonColors.text,
                   ),
-                  const SizedBox(width: 12),
-                  NeonRoundButton(
-                    tooltip: 'Skip 15 seconds',
-                    onPressed: widget.onSkip,
-                    child: const Text('+15'),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Flip the card when everyone has guessed.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 14,
+                    height: 1.6,
+                    color: NeonColors.textMuted,
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: NeonButton(
-                      label: 'Next card',
-                      onPressed: widget.onNext,
+                ),
+                const Spacer(flex: 2),
+                Row(
+                  children: [
+                    NeonRoundButton(
+                      tooltip: 'Restart song',
+                      onPressed: widget.onRestart,
+                      child: const Icon(Icons.replay_rounded, size: 24),
                     ),
-                  ),
-                ],
-              ),
-            ],
+                    const SizedBox(width: 12),
+                    NeonRoundButton(
+                      tooltip: 'Skip 15 seconds',
+                      onPressed: widget.onSkip,
+                      child: const Text('+15'),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: NeonButton(
+                        label: 'Next card',
+                        onPressed: widget.onNext,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),

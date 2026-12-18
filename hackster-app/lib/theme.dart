@@ -34,6 +34,24 @@ ThemeData buildNeonTheme() {
   );
 }
 
+/// Centers screen content and keeps it phone-width on wide displays
+/// (foldables, tablets).
+class NeonContent extends StatelessWidget {
+  const NeonContent({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: child,
+      ),
+    );
+  }
+}
+
 /// Large pill button used for the main action on every screen.
 class NeonButton extends StatelessWidget {
   const NeonButton({

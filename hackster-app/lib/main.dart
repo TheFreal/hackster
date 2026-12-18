@@ -142,6 +142,11 @@ class _MyHomePageState extends State<MyHomePage> {
             child: child,
           ),
         ),
+        // Fill the whole screen; the default layout lets screens shrink.
+        layoutBuilder: (current, previous) => Stack(
+          fit: StackFit.expand,
+          children: [...previous, if (current != null) current],
+        ),
         child: KeyedSubtree(key: ValueKey(phase), child: screen),
       ),
     );

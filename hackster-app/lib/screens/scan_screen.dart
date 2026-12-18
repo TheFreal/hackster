@@ -56,84 +56,86 @@ class _ScanScreenState extends State<ScanScreen>
   Widget build(BuildContext context) {
     final size = math.min(MediaQuery.of(context).size.width - 64, 360.0);
     return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(32, 48, 32, 32),
-        child: Column(
-          children: [
-            const Text(
-              'Scan the next card',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontFamily: NeonFonts.display,
-                fontSize: 26,
-                color: NeonColors.text,
-              ),
-            ),
-            const SizedBox(height: 24),
-            SizedBox(
-              width: size,
-              height: size,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(24),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    const ColoredBox(color: NeonColors.surface),
-                    MobileScanner(
-                      controller: _scanner,
-                      onDetect: widget.onDetect,
-                    ),
-                    AnimatedBuilder(
-                      animation: _laser,
-                      builder: (context, _) => CustomPaint(
-                        painter: _ViewfinderPainter(
-                          laser: Curves.easeInOut.transform(_laser.value),
-                          blink: 0.55 + 0.45 * _laser.value,
-                        ),
-                      ),
-                    ),
-                  ],
+      child: NeonContent(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(32, 48, 32, 32),
+          child: Column(
+            children: [
+              const Text(
+                'Scan the next card',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: NeonFonts.display,
+                  fontSize: 26,
+                  color: NeonColors.text,
                 ),
               ),
-            ),
-            const SizedBox(height: 24),
-            const Text(
-              'Hold the QR side inside the frame.\nThe song starts as soon as it is read.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 14,
-                height: 1.6,
-                color: NeonColors.textMuted,
-              ),
-            ),
-            const Spacer(),
-            if (widget.justPlayed != null)
-              _JustPlayed(
-                track: widget.justPlayed!,
-                image: widget.justPlayedImage,
-              ),
-            const SizedBox(height: 16),
-            ValueListenableBuilder<bool?>(
-              valueListenable: _scanner.hasTorchState,
-              builder: (context, hasTorch, _) {
-                if (hasTorch != true) return const SizedBox(height: 58);
-                return ValueListenableBuilder<TorchState>(
-                  valueListenable: _scanner.torchState,
-                  builder: (context, torch, _) => NeonRoundButton(
-                    tooltip: 'Torch',
-                    active: torch == TorchState.on,
-                    onPressed: _scanner.toggleTorch,
-                    child: Icon(
-                      torch == TorchState.on
-                          ? Icons.flashlight_on_rounded
-                          : Icons.flashlight_off_rounded,
-                      size: 22,
-                    ),
+              const SizedBox(height: 24),
+              SizedBox(
+                width: size,
+                height: size,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(24),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      const ColoredBox(color: NeonColors.surface),
+                      MobileScanner(
+                        controller: _scanner,
+                        onDetect: widget.onDetect,
+                      ),
+                      AnimatedBuilder(
+                        animation: _laser,
+                        builder: (context, _) => CustomPaint(
+                          painter: _ViewfinderPainter(
+                            laser: Curves.easeInOut.transform(_laser.value),
+                            blink: 0.55 + 0.45 * _laser.value,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                );
-              },
-            ),
-          ],
+                ),
+              ),
+              const SizedBox(height: 24),
+              const Text(
+                'Hold the QR side inside the frame.\nThe song starts as soon as it is read.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.6,
+                  color: NeonColors.textMuted,
+                ),
+              ),
+              const Spacer(),
+              if (widget.justPlayed != null)
+                _JustPlayed(
+                  track: widget.justPlayed!,
+                  image: widget.justPlayedImage,
+                ),
+              const SizedBox(height: 16),
+              ValueListenableBuilder<bool?>(
+                valueListenable: _scanner.hasTorchState,
+                builder: (context, hasTorch, _) {
+                  if (hasTorch != true) return const SizedBox(height: 58);
+                  return ValueListenableBuilder<TorchState>(
+                    valueListenable: _scanner.torchState,
+                    builder: (context, torch, _) => NeonRoundButton(
+                      tooltip: 'Torch',
+                      active: torch == TorchState.on,
+                      onPressed: _scanner.toggleTorch,
+                      child: Icon(
+                        torch == TorchState.on
+                            ? Icons.flashlight_on_rounded
+                            : Icons.flashlight_off_rounded,
+                        size: 22,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
