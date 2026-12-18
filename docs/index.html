@@ -34,7 +34,20 @@
         <label for="colors_full" class="ui">Full</label>
         <input type="radio" id="colors_eco" name="colors" value="economy" class="ui">
         <label for="colors_eco" class="ui">Lite</label>
+        <input type="radio" id="colors_xmas" name="colors" value="xmas" class="ui">
+        <label for="colors_xmas" class="ui">Lite Christmas</label>
     </div>
+
+    <details id="alignment" class="ui">
+        <summary class="ui">Back side alignment</summary>
+        <p class="ui note">
+            Print at 100% scale ("Default" margins, no "fit to page"), double-sided, flip on long edge.
+            If the backs are still shifted on your printer, print one test sheet, measure how far the backs are off
+            and enter the correction here (positive = move backs right / down).
+        </p>
+        <label class="ui">Right <input type="number" id="offset_x" step="0.5" value="0" class="ui"> mm</label>
+        <label class="ui">Down <input type="number" id="offset_y" step="0.5" value="0" class="ui"> mm</label>
+    </details>
 
     <div id="options" class="ui">
         <input type="checkbox" id="skip_years" class="ui">
@@ -179,54 +192,76 @@
             return keepDupes.checked ? allTracks : keptTracks;
         }
 
+        // Sheet geometry in millimetres. Cards sit on a fixed grid that is centred on the page, so the cut lines
+        // of fronts and backs are identical. Backs are mirrored column by column (long-edge flip), including on a
+        // partially filled last sheet.
+        const CARD_MM = 53;
+        const PAGE_MARGIN_MM = 10;
+        const SHEETS = {
+            a4: { size: 'A4', cols: 3, rows: 5 },
+            a3: { size: 'A3', cols: 5, rows: 7 },
+        };
+
+        function setPageStyle(sheet, offsetX, offsetY) {
+            let style = document.getElementById('page_style');
+            if (!style) {
+                style = document.createElement('style');
+                style.id = 'page_style';
+                document.head.appendChild(style);
+            }
+            style.textContent = `
+                @page { size: ${sheet.size} portrait; margin: ${PAGE_MARGIN_MM}mm; }
+                .sheet { grid-template-columns: repeat(${sheet.cols}, ${CARD_MM}mm); grid-auto-rows: ${CARD_MM}mm; }
+                .sheet.backs { transform: translate(${offsetX}mm, ${offsetY}mm); }
+            `;
+        }
+
         function renderAndPrint(tracks) {
-            document.getElementById("cards").innerHTML = "";
+            const cardsNode = document.getElementById("cards");
+            cardsNode.innerHTML = "";
             images = [];
 
-            var fronts, pgbreak1, pgbreak2, backs, front, back, batch;
+            const sheet = document.getElementById("size_a3").checked ? SHEETS.a3 : SHEETS.a4;
+            const batch = sheet.cols * sheet.rows;
+            const offsetX = parseFloat(localStorageGet('hackster:offset_x')) || 0;
+            const offsetY = parseFloat(localStorageGet('hackster:offset_y')) || 0;
+            setPageStyle(sheet, offsetX, offsetY);
 
-            if (document.getElementById("size_a4").checked && !document.getElementById("size_a3").checked) {
-                batch = 15;
-            } else if (document.getElementById("size_a3").checked && !document.getElementById("size_a4").checked) {
-                batch = 35;
-            }
+            const colorMode = document.querySelector('input[name="colors"]:checked').value;
+            let fronts, backs;
 
             tracks.forEach(function (track, index) {
-                if (index % batch == 0) {
+                const slot = index % batch;
+                if (slot == 0) {
                     fronts = document.createElement("div");
-                    pgbreak1 = document.createElement("div");
                     backs = document.createElement("div");
-                    pgbreak2 = document.createElement("div");
-                    fronts.classList.add("fronts");
+                    fronts.classList.add("sheet", "fronts");
+                    backs.classList.add("sheet", "backs");
+                    const pgbreak1 = document.createElement("div");
+                    const pgbreak2 = document.createElement("div");
                     pgbreak1.classList.add("pagebreak");
-                    backs.classList.add("backs");
                     pgbreak2.classList.add("pagebreak");
+                    cardsNode.append(fronts, pgbreak1, backs, pgbreak2);
                 }
-                front = buildCardFront(track.name, track.artist, track.year);
-                back = buildCardBack(track.id);
+                const row = Math.floor(slot / sheet.cols) + 1;
+                const col = slot % sheet.cols + 1;
+
+                const front = buildCardFront(track.name, track.artist, track.year);
+                front.style.gridArea = `${row} / ${col}`;
+                const back = buildCardBack(track.id);
+                back.style.gridArea = `${row} / ${sheet.cols - col + 1}`;
+
+                if (colorMode != "full") {
+                    front.classList.add("lite");
+                    back.classList.add("lite");
+                }
+                if (colorMode == "xmas") {
+                    front.classList.add("xmas");
+                    back.classList.add("xmas");
+                }
                 fronts.appendChild(front);
                 backs.appendChild(back);
-                if (index % batch == batch - 1 || index == tracks.length - 1) {
-                    document.getElementById("cards").appendChild(fronts);
-                    document.getElementById("cards").appendChild(pgbreak1);
-                    document.getElementById("cards").appendChild(backs);
-                    document.getElementById("cards").appendChild(pgbreak2);
-                }
             });
-
-            if (document.getElementById("colors_full").checked && !document.getElementById("colors_eco").checked) {
-                // cleanup "lite" class from all cards, just in case
-                var lites = document.getElementsByClassName("lite");
-                for (var i = 0; i < lites.length; i++) {
-                    lites[i].classList.remove("lite");
-                }
-            } else if (document.getElementById("colors_eco").checked && !document.getElementById("colors_full").checked) {
-                // add "lite" class to all cards
-                var cards = document.getElementsByClassName("card");
-                for (var i = 0; i < cards.length; i++) {
-                    cards[i].classList.add("lite");
-                }
-            }
 
             Promise.all(images.map(img => new Promise((resolve, reject) => {
                 img.onload = resolve;
@@ -237,6 +272,18 @@
                 alert("Error creating QR codes");
             });
         }
+
+        function localStorageGet(key) {
+            try { return localStorage.getItem(key); } catch (e) { return null; }
+        }
+
+        ['offset_x', 'offset_y'].forEach(id => {
+            const input = document.getElementById(id);
+            input.value = parseFloat(localStorageGet('hackster:' + id)) || 0;
+            input.addEventListener('change', () => {
+                try { localStorage.setItem('hackster:' + id, String(parseFloat(input.value) || 0)); } catch (e) { }
+            });
+        });
 
         // ---------- review table ----------
 
