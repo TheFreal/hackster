@@ -69,22 +69,18 @@ test('dedupe by id, ISRC and artist+song, keeps first', () => {
     assert.equal(removed.length, 3);
 });
 
-test('applyYear: override, MusicBrainz capped by album year, flags', () => {
-    const mb = { artists: [{ id: 'x' }], rejectedEarly: [] };
-    let t = Years.applyYear({ spotifyYear: 2006, mbYear: 1984, mbSource: 'isrc', mb });
-    assert.equal(t.year, 1984); assert.equal(t.yearSource, 'mb-isrc'); assert.equal(t.flag, null);
-
-    t = Years.applyYear({ spotifyYear: 2006, mbYear: 1984, mbSource: 'isrc', mb }, 1985);
+test('applyYear: override, decision, flags', () => {
+    const f = (years, decision) => ({ findings: { years, decision, sources: {} } });
+    let t = Years.applyYear({ spotifyYear: 2006, ...f({ musicbrainz: 1984, wikidata: 1984 }, Years.decide({ musicbrainz: 1984, wikidata: 1984 }, 2006)) });
+    assert.equal(t.year, 1984); assert.equal(t.confidence, 'high'); assert.equal(t.flag, null);
+    t = Years.applyYear({ spotifyYear: 2006, ...f({}, null) }, 1985);
     assert.equal(t.year, 1985); assert.equal(t.yearSource, 'manual');
-
-    t = Years.applyYear({ spotifyYear: 2010, mbYear: 2015, mbSource: 'isrc', mb });
-    assert.equal(t.year, 2010); assert.equal(t.yearSource, 'spotify'); assert.match(t.flag, /after the album year/);
-
-    t = Years.applyYear({ spotifyYear: 2010, mbYear: 1990, mbSource: 'name', mb });
-    assert.equal(t.yearSource, 'mb-name'); assert.match(t.flag, /by name only/);
-
-    t = Years.applyYear({ spotifyYear: 2010, mbYear: null, mb: { artists: [], rejectedEarly: [] } });
-    assert.equal(t.year, 2010); assert.match(t.flag, /artist not found/);
+    t = Years.applyYear({ spotifyYear: 2020, ...f({ musicbrainz: 2014 }, Years.decide({ musicbrainz: 2014 }, 2020)) });
+    assert.equal(t.year, 2014); assert.match(t.flag, /only one source/);
+    t = Years.applyYear({ spotifyYear: 2010, ...f({ musicbrainz: 1999, wikidata: 2004 }, Years.decide({ musicbrainz: 1999, wikidata: 2004 }, 2010)) });
+    assert.equal(t.year, 2004); assert.match(t.flag, /disagree: MusicBrainz 1999, Wikidata 2004/);
+    t = Years.applyYear({ spotifyYear: 2010, findings: null });
+    assert.equal(t.year, 2010); assert.equal(t.confidence, 'low');
 });
 
 test('officialDate ignores bootlegs and promos', () => {
@@ -103,4 +99,39 @@ test('confidenceOf', () => {
     assert.equal(Years.confidenceOf({ ...base, artistSource: 'name' }, 2006), 'low');
     assert.equal(Years.confidenceOf({ ...base, mbYear: 2010 }, 2006), 'low');
     assert.equal(Years.confidenceOf({ ...base, rejectedEarly: [{ year: 1930 }] }, 2006), 'medium');
+});
+
+test('decide: two sources, single source, conflicts, bounds', () => {
+    let d = Years.decide({ musicbrainz: 1984, wikidata: 1984, spotify: 2006, deezer: null }, 2006, 1980);
+    assert.equal(d.year, 1984); assert.equal(d.confidence, 'high');
+    d = Years.decide({ musicbrainz: 1985, wikidata: 1984 }, 2006, null);
+    assert.equal(d.year, 1984); assert.equal(d.confidence, 'high');
+    d = Years.decide({ musicbrainz: null, wikidata: null, spotify: 2013, deezer: 2013 }, 2013, null);
+    assert.equal(d.year, 2013); assert.equal(d.confidence, 'high');
+    // Only reissues in the catalogues, MusicBrainz knows the original
+    d = Years.decide({ musicbrainz: 1958, wikidata: null, spotify: 1964, deezer: 1964 }, 1964, null);
+    assert.equal(d.year, 1958); assert.equal(d.confidence, 'conflict');
+    d = Years.decide({ musicbrainz: 2014 }, 2020, null);
+    assert.equal(d.year, 2014); assert.equal(d.confidence, 'medium');
+    d = Years.decide({ musicbrainz: 1999, wikidata: 2004 }, 2010, null);
+    assert.equal(d.year, 2004); assert.equal(d.confidence, 'conflict'); // Wikidata is trusted more
+    d = Years.decide({ musicbrainz: 2017, spotify: 2021 }, 2021, 2010);
+    assert.equal(d.confidence, 'conflict');
+    d = Years.decide({ musicbrainz: 2025 }, 2021, null); // after the album: ignored
+    assert.equal(d.year, 2021); assert.equal(d.confidence, 'low');
+    d = Years.decide({ musicbrainz: 1892, spotify: 1960 }, 1960, 1930); // before the career: ignored
+    assert.equal(d.year, 1960); assert.equal(d.confidence, 'medium');
+});
+
+test('requiredSpotifyArtists drops feat./with guests but keeps duets', () => {
+    assert.deepEqual(Years.requiredSpotifyArtists({ rawName: 'Oh Santa! (feat. Ariana Grande & Jennifer Hudson)',
+        artistIds: ['m', 'a', 'j'], artistNames: ['Mariah Carey', 'Ariana Grande', 'Jennifer Hudson'] }), ['m']);
+    assert.deepEqual(Years.requiredSpotifyArtists({ rawName: 'The Christmas Song (duet with John Legend)',
+        artistIds: ['n', 'l'], artistNames: ['Nat King Cole', 'John Legend'] }), ['n', 'l']);
+    assert.deepEqual(Years.requiredSpotifyArtists({ rawName: 'Merry Christmas',
+        artistIds: ['e', 'j'], artistNames: ['Ed Sheeran', 'Elton John'] }), ['e', 'j']);
+});
+
+test('titleParts splits double A-sides', () => {
+    assert.ok(Years.titleParts('Last Christmas / Everything She Wants').includes(Years.songKey('Last Christmas - Remastered')));
 });

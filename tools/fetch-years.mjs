@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Determines the card year of every track in a Spotify playlist and writes docs/years/<playlistId>.json.
+// Sources: MusicBrainz, Wikidata, Spotify catalogue, Deezer (see docs/years.js).
 // Same logic as the card generator (docs/years.js), but run from Node with a proper User-Agent.
 //
 //   node tools/fetch-years.mjs <playlist id or link>
@@ -60,6 +61,20 @@ Years.configure({
 
 // ---------- Spotify ----------
 
+let spotifyToken = null;
+
+async function spotifyGet(url) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+        const res = await fetch(url, { headers: { Authorization: 'Bearer ' + spotifyToken } });
+        if (res.status === 429) {
+            await new Promise(r => setTimeout(r, 1000 * (parseInt(res.headers.get('retry-after'), 10) || 2)));
+            continue;
+        }
+        return res.ok ? res.json() : null;
+    }
+    return null;
+}
+
 async function spotifyTracks(id) {
     const tokenRes = await fetch('https://accounts.spotify.com/api/token', {
         method: 'POST',
@@ -67,6 +82,7 @@ async function spotifyTracks(id) {
         body: 'grant_type=client_credentials',
     });
     const { access_token } = await tokenRes.json();
+    spotifyToken = access_token;
     let url = `https://api.spotify.com/v1/playlists/${id}/items?limit=100`;
     const tracks = [];
     let position = 0;
@@ -85,6 +101,7 @@ async function spotifyTracks(id) {
                 rawName: t.name,
                 artist: t.artists.map(a => a.name).join(', '),
                 artistNames: t.artists.map(a => a.name),
+                artistIds: t.artists.map(a => a.id),
                 primaryArtist: t.artists[0] ? t.artists[0].name : '',
                 isrc: (t.external_ids && t.external_ids.isrc) || null,
                 spotifyYear: parseInt((album.release_date || '').slice(0, 4), 10) || null,
@@ -105,19 +122,20 @@ let previous = {};
 if (!refresh) {
     try {
         for (const t of JSON.parse(fs.readFileSync(outFile, 'utf8')).tracks) {
-            if (t.musicbrainz && t.musicbrainz.version === 3) previous[t.id] = t.musicbrainz;
+            if (t.findings && t.findings.version === 4) previous[t.id] = t.findings;
         }
     } catch (e) { /* no previous file */ }
 }
 
 const tracks = await spotifyTracks(playlistId);
+Years.configure({ spotifyFetch: spotifyGet, deezer: true });
 const { kept } = Years.dedupe(tracks.map(t => ({ ...t })));
 const keptIds = new Set(kept.map(t => t.id));
 
 function save() {
     const out = {
         format: 'hackster-findings',
-        version: 3,
+        version: 4,
         playlistId,
         exportedAt: new Date().toISOString(),
         rule: 'year = first release of this song by the artist(s) on the card',
@@ -132,10 +150,10 @@ function save() {
             spotifyYear: t.spotifyYear,
             year: t.year ?? null,
             yearSource: t.yearSource ?? null,
-            confidence: t.mb ? t.mb.confidence : null,
+            confidence: t.confidence ?? null,
             flag: t.flag ?? null,
             duplicate: !keptIds.has(t.id),
-            musicbrainz: t.mb || null,
+            findings: t.findings || null,
         })),
     };
     writeAtomic(outFile, JSON.stringify(out, null, 1) + '\n');
@@ -150,22 +168,26 @@ for (const t of tracks) {
         Years.setFindings(t, previous[t.id]);
     } else {
         try {
-            const r = await Years.findSong(t);
+            const r = await Years.findAll(t);
             Years.setFindings(t, r.findings);
             if (!r.allCached) note = 'queried';
         } catch (e) {
-            t.mbError = String(e.message || e);
-            note = 'error: ' + t.mbError;
+            t.lookupError = String(e.message || e);
+            note = 'error: ' + t.lookupError;
         }
     }
     Years.applyYear(t, undefined);
-    if (t.mbError) { t.mb = null; } // retried on the next run
+    if (t.lookupError || (t.findings && Object.keys(t.findings.errors || {}).length)) {
+        note += ' (source errors: ' + Object.entries((t.findings && t.findings.errors) || {}).map(([k, v]) => k + ' ' + v).join(', ') + ')';
+        t.findings = null; // retried on the next run; cached answers make that cheap
+    }
     save();
     const secs = Math.round((Date.now() - started) / 1000);
-    console.log(`${String(i).padStart(3)}/${tracks.length} ${String(t.year).padEnd(4)} ${(t.mb ? t.mb.confidence : '-').padEnd(6)} ` +
+    const ys = t.findings ? Object.entries(t.findings.years).filter(([, y]) => y).map(([k, y]) => k.slice(0, 2) + y).join(' ') : '';
+    console.log(`${String(i).padStart(3)}/${tracks.length} ${String(t.year).padEnd(4)} ${(t.confidence || '-').padEnd(8)} ${ys.padEnd(28)} ` +
         `${t.artist} – ${t.rawName}  [${note}, ${secs}s]`);
 }
 
 const counts = {};
-for (const t of tracks) counts[t.mb ? t.mb.confidence : 'error'] = (counts[t.mb ? t.mb.confidence : 'error'] || 0) + 1;
+for (const t of tracks) counts[t.findings ? t.confidence : 'error'] = (counts[t.findings ? t.confidence : 'error'] || 0) + 1;
 console.log(`\nDone: ${outFile}\n` + Object.entries(counts).map(([k, v]) => `${k}: ${v}`).join(', '));
