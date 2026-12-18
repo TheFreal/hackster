@@ -138,3 +138,37 @@ test('requiredSpotifyArtists drops feat./with guests but keeps duets', () => {
 test('titleParts splits double A-sides', () => {
     assert.ok(Years.titleParts('Last Christmas / Everything She Wants').includes(Years.songKey('Last Christmas - Remastered')));
 });
+
+test('final years file beats sources, manual override beats final years', () => {
+    const final = Years.parseFinalYears({
+        format: 'hackster-final-years', version: 1, playlistId: 'p',
+        tracks: [
+            { id: 'a', isrc: 'GBARL0601611', year: 1984, certainty: 'sure', source: 'musicbrainz' },
+            { id: 'b', isrc: 'USAB1', year: 1990, certainty: 'probable', note: 'album year' },
+            { id: 'c', year: null },
+        ],
+    });
+    assert.equal(final.count, 2);
+    assert.equal(final.skipped, 1);
+    const findings = { decision: { year: 2006, agreeing: ['spotify', 'deezer'], confidence: 'high' }, years: {}, sources: {} };
+
+    const t = Years.applyYear({ id: 'a', spotifyYear: 2006, findings }, undefined, Years.finalYearFor(final, { id: 'a' }));
+    assert.equal(t.year, 1984);
+    assert.equal(t.yearSource, 'verified');
+    assert.equal(t.flag, null);
+
+    // Relinked Spotify id, same ISRC
+    assert.equal(Years.finalYearFor(final, { id: 'other', isrc: 'gbarl0601611' }).year, 1984);
+    assert.equal(Years.finalYearFor(final, { id: 'other', isrc: 'X' }), null);
+
+    const p = Years.applyYear({ id: 'b', spotifyYear: 1993 }, undefined, Years.finalYearFor(final, { id: 'b' }));
+    assert.equal(p.year, 1990);
+    assert.match(p.flag, /probable/);
+    assert.equal(p.note, 'album year');
+
+    const m = Years.applyYear({ id: 'a', spotifyYear: 2006, findings }, 1985, Years.finalYearFor(final, { id: 'a' }));
+    assert.equal(m.year, 1985);
+    assert.equal(m.yearSource, 'manual');
+
+    assert.throws(() => Years.parseFinalYears({ format: 'hackster-findings', tracks: [] }));
+});

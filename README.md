@@ -39,8 +39,14 @@ review table; edit the year there to override it.
 
 Every answer is cached in `.cache/` right away and `docs/years/<playlistId>.json` is rewritten after every track, so
 an interrupted run continues where it stopped. Commit that file: the generator loads it automatically and only looks up
-tracks that are missing. In the generator, "Export findings" saves everything as JSON and "Load findings file" loads
-it again.
+tracks that are missing. In the generator, "Export findings" saves everything as JSON and "Load findings or final
+years file" loads it again.
+
+**Final years file:** a hand-checked list in the format `hackster-final-years` (one entry per track with `id`,
+`isrc`, `year`, `certainty`, `source`, `note`) can be loaded with the same button. It is kept in the browser per
+playlist. Its years beat every source; only a year typed into the review table (manual override) beats it. Tracks are
+matched by Spotify id, then by ISRC; tracks it doesn't cover are looked up as usual. Entries that aren't `sure` stay
+highlighted, notes show in the Note column.
 
 **Limits:** songs from the 1940s and 1950s that are only available as later reissues are the weak spot: neither
 MusicBrainz nor Wikidata always knows the original single, and the catalogues only have the reissue. Those end up as
