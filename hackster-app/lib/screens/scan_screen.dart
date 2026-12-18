@@ -13,11 +13,15 @@ class ScanScreen extends StatefulWidget {
   const ScanScreen({
     super.key,
     required this.onDetect,
+    required this.keepAwake,
+    required this.onToggleKeepAwake,
     this.justPlayed,
     this.justPlayedImage,
   });
 
   final void Function(BarcodeCapture capture) onDetect;
+  final bool keepAwake;
+  final VoidCallback onToggleKeepAwake;
   final Track? justPlayed;
   final Uint8List? justPlayedImage;
 
@@ -86,6 +90,12 @@ class _ScanScreenState extends State<ScanScreen>
                     MobileScanner(
                       controller: _scanner,
                       onDetect: widget.onDetect,
+                      errorBuilder: (context, error, _) => _CameraError(
+                        message: error.errorCode ==
+                                MobileScannerErrorCode.permissionDenied
+                            ? 'Camera access is off.\nAllow it in the system settings.'
+                            : 'The camera could not start.\nClose other camera apps and reopen Hackster.',
+                      ),
                     ),
                     AnimatedBuilder(
                       animation: _laser,
@@ -112,18 +122,25 @@ class _ScanScreenState extends State<ScanScreen>
               ),
             ),
             const Spacer(),
+            if (widget.justPlayed != null) ...[
+              _JustPlayed(
+                track: widget.justPlayed!,
+                image: widget.justPlayedImage,
+              ),
+              SizedBox(height: m(16)),
+            ],
             Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                if (widget.justPlayed != null) ...[
-                  Expanded(
-                    child: _JustPlayed(
-                      track: widget.justPlayed!,
-                      image: widget.justPlayedImage,
-                    ),
-                  ),
-                  SizedBox(width: m(12)),
-                ],
+                NeonRoundButton(
+                  tooltip:
+                      widget.keepAwake ? 'Keep awake: on' : 'Keep awake: off',
+                  active: widget.keepAwake,
+                  onPressed: widget.onToggleKeepAwake,
+                  child: Icon(widget.keepAwake
+                      ? Icons.light_mode_rounded
+                      : Icons.bedtime_outlined),
+                ),
                 torch,
               ],
             ),
@@ -152,6 +169,42 @@ class _ScanScreenState extends State<ScanScreen>
           ),
         );
       },
+    );
+  }
+}
+
+class _CameraError extends StatelessWidget {
+  const _CameraError({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = NeonMetrics.of(context);
+    return ColoredBox(
+      color: NeonColors.surface,
+      child: Center(
+        child: Padding(
+          padding: EdgeInsets.all(m(24)),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.no_photography_outlined,
+                  color: NeonColors.accent, size: m(40)),
+              SizedBox(height: m(14)),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: m(14),
+                  height: 1.5,
+                  color: NeonColors.textMuted,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
