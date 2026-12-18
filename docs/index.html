@@ -54,9 +54,10 @@
         <label for="skip_years" class="ui">Skip year check (fast, uses album years like before)</label>
     </div>
     <div id="findings_import" class="ui">
-        <label for="import_findings" class="ui button secondary">Load findings file</label>
+        <label for="import_findings" class="ui button secondary">Load findings or final years file</label>
         <input type="file" id="import_findings" accept="application/json,.json" hidden>
         <span id="findings_status" class="ui"></span>
+        <button id="forget_final" class="ui secondary" hidden>Forget final years</button>
     </div>
 
     <button id="generate" class="ui">Generate</button>
@@ -71,8 +72,9 @@
             the year of this artist's version. Sources: MusicBrainz (performers via ISRC, earliest official release),
             Wikidata, the Spotify catalogue and, in the offline tool, Deezer. The earliest year that two sources
             confirm wins; the Spotify album year is the upper limit. Rows with only one source or disagreeing sources
-            are highlighted. Edit a year to override it; overrides are saved in this browser. "Export findings" saves
-            everything found as JSON; load that file next time to skip all lookups.
+            are highlighted. A loaded final years file (hand-checked years) beats all sources; tracks it covers are
+            not looked up. Edit a year to override it; overrides are saved in this browser and beat everything.
+            "Export findings" saves everything found as JSON; load that file next time to skip all lookups.
         </p>
         <p id="summary" class="ui"></p>
         <details id="dupes" class="ui" hidden>
@@ -130,6 +132,9 @@
         let removedDupes = [];
         let skippedCount = 0;
         let overrides = {};
+        let finalYears = null;   // parsed final years file for playlistId, see Years.parseFinalYears
+
+        const verifiedFor = t => Years.finalYearFor(finalYears, t);
 
         generate.addEventListener('click', async () => {
 
@@ -167,12 +172,17 @@
                     saveOverrides(playlistId, overrides);
                 }
 
+                finalYears = loadFinalYears(playlistId);
+                showFinalStatus();
+
                 if (!document.getElementById("skip_years").checked) {
                     // Kept tracks first, so a cancel still covers what gets printed by default.
-                    await checkYears(kept.concat(removed));
+                    // Tracks with a year from the final years file need no lookup.
+                    const todo = kept.concat(removed).filter(t => !verifiedFor(t));
+                    if (todo.length) await checkYears(todo);
                 }
 
-                allTracks.forEach(t => Years.applyYear(t, overrides[t.id]));
+                allTracks.forEach(t => Years.applyYear(t, overrides[t.id], verifiedFor(t)));
                 debug.innerHTML = "";
                 showReview();
             } catch (e) {
@@ -317,6 +327,8 @@
             const parts = [`${keptTracks.length} tracks`];
             if (removedDupes.length) parts.push(`${removedDupes.length} duplicates removed`);
             if (skippedCount) parts.push(`${skippedCount} skipped (local files or unavailable)`);
+            const verified = keptTracks.filter(t => t.yearSource == 'verified').length;
+            if (finalYears) parts.push(`${verified} years from the final years file`);
             document.getElementById('summary').innerText = parts.join(', ');
 
             dupes.hidden = removedDupes.length == 0;
@@ -388,6 +400,14 @@
                     srcCell.appendChild(document.createElement('br'));
                 }
             }
+            const v = verifiedFor(t);
+            if (v) {
+                const node = document.createElement('strong');
+                node.innerText = `Final ${v.year}` + (v.certainty ? ` (${v.certainty})` : '');
+                if (v.source) node.title = v.source;
+                srcCell.insertBefore(document.createElement('br'), srcCell.firstChild);
+                srcCell.insertBefore(node, srcCell.firstChild);
+            }
             if (!srcCell.childNodes.length) srcCell.innerText = '–';
 
             const yearCell = cell(tr);
@@ -400,7 +420,7 @@
                 const v = parseInt(input.value, 10);
                 if (Number.isFinite(v)) overrides[t.id] = v; else delete overrides[t.id];
                 saveOverrides(playlistId, overrides);
-                Years.applyYear(t, overrides[t.id]);
+                Years.applyYear(t, overrides[t.id], verifiedFor(t));
                 input.value = t.year;
                 updateRowState(tr, t);
             });
@@ -415,7 +435,9 @@
             tr.classList.toggle('flagged', !!t.flag);
             tr.dataset.confidence = t.confidence || '';
             tr.classList.toggle('manual', t.yearSource == 'manual');
-            tr.querySelector('.flag').innerText = t.yearSource == 'manual' ? 'manual' : (t.flag || '');
+            tr.classList.toggle('verified', t.yearSource == 'verified');
+            tr.querySelector('.flag').innerText = t.yearSource == 'manual' ? 'manual'
+                : [t.flag, t.note].filter(Boolean).join('; ');
         }
 
         document.querySelectorAll('input[name="filter"]').forEach(r => r.addEventListener('change', renderTable));
@@ -457,6 +479,74 @@
                 return {};
             }
         }
+
+        // ---------- final years file (hand-checked years, format 'hackster-final-years') ----------
+
+        function finalYearsKey(pid) {
+            return 'hackster:final-years:' + pid;
+        }
+
+        function loadFinalYears(pid) {
+            try {
+                return JSON.parse(localStorage.getItem(finalYearsKey(pid)));
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function importFinalYears(data) {
+            const parsed = Years.parseFinalYears(data);
+            const pid = parsed.playlistId || getPlaylistId(playlist_id_input.value);
+            if (!pid) throw new Error('the file names no playlist; enter the playlist first');
+            if (getPlaylistId(playlist_id_input.value) != pid) playlist_id_input.value = pid;
+            try {
+                localStorage.setItem(finalYearsKey(pid), JSON.stringify(parsed));
+            } catch (e) {
+                console.warn('Could not save final years', e);
+            }
+            if (pid == playlistId && allTracks.length) {
+                finalYears = parsed;
+                allTracks.forEach(t => Years.applyYear(t, overrides[t.id], verifiedFor(t)));
+                showReview();
+            }
+            showFinalStatus(pid, parsed);
+        }
+
+        // Shows what the final years file covers. After a run it also counts the playlist tracks it matched.
+        function showFinalStatus(pid = playlistId, data = finalYears) {
+            const status = document.getElementById('findings_status');
+            const forget = document.getElementById('forget_final');
+            forget.hidden = !data;
+            if (!data) { status.innerText = ''; return; }
+            let text = `Final years for ${data.count} tracks of playlist ${pid}`;
+            if (pid == playlistId && allTracks.length) {
+                const missing = allTracks.filter(t => !Years.finalYearFor(data, t));
+                text += `: ${allTracks.length - missing.length} of ${allTracks.length} tracks matched`;
+                if (missing.length) text += ` (missing: ${missing.slice(0, 5).map(t => '#' + t.position).join(', ')}` +
+                    (missing.length > 5 ? ', …' : '') + '; these are looked up)';
+            } else {
+                text += ', used on Generate';
+            }
+            if (data.skipped) text += `. ${data.skipped} entries without a year were ignored`;
+            status.innerText = text;
+        }
+
+        document.getElementById('forget_final').addEventListener('click', () => {
+            const pid = playlistId || getPlaylistId(playlist_id_input.value);
+            if (!pid || !confirm('Forget the final years file for this playlist?')) return;
+            try { localStorage.removeItem(finalYearsKey(pid)); } catch (e) { }
+            finalYears = null;
+            if (allTracks.length) {
+                allTracks.forEach(t => Years.applyYear(t, overrides[t.id], undefined));
+                showReview();
+            }
+            showFinalStatus(pid, null);
+        });
+
+        playlist_id_input.addEventListener('change', () => {
+            const pid = getPlaylistId(playlist_id_input.value);
+            if (pid && pid != playlistId) showFinalStatus(pid, loadFinalYears(pid));
+        });
 
         let imported = null; // { playlistId, findings: { trackId: findings }, overrides: { trackId: year } }
 
@@ -505,7 +595,11 @@
             const status = document.getElementById('findings_status');
             try {
                 const data = JSON.parse(await file.text());
-                if (data.format != 'hackster-findings' || !Array.isArray(data.tracks)) throw new Error('not a findings file');
+                if (data.format == 'hackster-final-years') {
+                    importFinalYears(data);
+                    return;
+                }
+                if (data.format != 'hackster-findings' || !Array.isArray(data.tracks)) throw new Error('not a findings or final years file');
                 imported = { playlistId: data.playlistId, findings: {}, overrides: {} };
                 for (const t of data.tracks) {
                     if (t.findings) imported.findings[t.id] = t.findings;
@@ -526,7 +620,7 @@
             if (!confirm(`Remove all ${Object.keys(overrides).length} manual years for this playlist?`)) return;
             overrides = {};
             saveOverrides(playlistId, overrides);
-            allTracks.forEach(t => Years.applyYear(t, undefined));
+            allTracks.forEach(t => Years.applyYear(t, undefined, verifiedFor(t)));
             renderTable();
         });
 
@@ -550,7 +644,7 @@
                     if (Number.isFinite(y)) overrides[trackId] = y;
                 }
                 saveOverrides(playlistId, overrides);
-                allTracks.forEach(t => Years.applyYear(t, overrides[t.id]));
+                allTracks.forEach(t => Years.applyYear(t, overrides[t.id], verifiedFor(t)));
                 renderTable();
             } catch (err) {
                 alert('Could not read overrides file: ' + err.message);

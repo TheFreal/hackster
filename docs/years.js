@@ -610,19 +610,49 @@ const Years = (() => {
 
     const SOURCE_SHORT = { musicbrainz: 'MusicBrainz', musicbrainzByName: 'MusicBrainz (by name)', wikidata: 'Wikidata', spotify: 'Spotify', deezer: 'Deezer' };
 
-    // Sets year, yearSource, confidence and flag. `override` is a number or undefined.
-    function applyYear(t, override) {
+    // Reads a 'hackster-final-years' file (hand-checked years for a whole playlist).
+    // Returns { playlistId, byId: { spotifyId: entry }, byIsrc: { isrc: entry }, count, skipped }
+    // with entry = { year, certainty, source, note }.
+    function parseFinalYears(data) {
+        if (!data || data.format !== 'hackster-final-years' || !Array.isArray(data.tracks)) {
+            throw new Error('not a final years file');
+        }
+        const out = { playlistId: data.playlistId || null, byId: {}, byIsrc: {}, count: 0, skipped: 0 };
+        for (const t of data.tracks) {
+            const year = parseInt(t.year, 10);
+            if (!Number.isFinite(year) || (!t.id && !t.isrc)) { out.skipped++; continue; }
+            const entry = { year, certainty: t.certainty || null, source: t.source || null, note: t.note || null };
+            if (t.id) out.byId[t.id] = entry;
+            if (t.isrc) out.byIsrc[t.isrc.toUpperCase()] = entry;
+            out.count++;
+        }
+        return out;
+    }
+
+    // The entry of a final years file for this track: Spotify id first, ISRC as fallback
+    // (Spotify sometimes swaps a track for a relinked copy with another id).
+    function finalYearFor(final, t) {
+        if (!final) return null;
+        return final.byId[t.id] || (t.isrc && final.byIsrc[t.isrc.toUpperCase()]) || null;
+    }
+
+    // Sets year, yearSource, confidence and flag. `override` is a number or undefined; `verified` is an entry of a
+    // final years file or null. Order: manual override, verified year, decision of the sources, Spotify album year.
+    function applyYear(t, override, verified) {
         const sy = t.spotifyYear;
         const d = t.findings && t.findings.decision;
         const flags = [];
         if (Number.isFinite(override)) {
             t.year = override; t.yearSource = 'manual'; t.confidence = 'manual';
+        } else if (verified && Number.isFinite(verified.year)) {
+            t.year = verified.year; t.yearSource = 'verified'; t.confidence = 'verified';
+            if (verified.certainty && verified.certainty !== 'sure') flags.push('verified, but ' + verified.certainty);
         } else if (d && d.year) {
             t.year = d.year; t.yearSource = d.agreeing.join('+'); t.confidence = d.confidence;
         } else {
             t.year = sy; t.yearSource = 'spotify-album'; t.confidence = 'low';
         }
-        if (t.yearSource !== 'manual') {
+        if (t.yearSource !== 'manual' && t.yearSource !== 'verified') {
             if (t.lookupError) flags.push('lookup error: ' + t.lookupError);
             if (t.confidence === 'medium') flags.push('only one source: ' + d.agreeing.map(s => SOURCE_SHORT[s] || s).join(', '));
             if (t.confidence === 'conflict') {
@@ -636,13 +666,14 @@ const Years = (() => {
             }
         }
         t.flag = flags.length ? flags.join('; ') : null;
+        t.note = t.yearSource === 'verified' ? verified.note || null : null;
         return t;
     }
 
     return {
         decide, findAll, slimFindings, requiredSpotifyArtists, titleParts,
         configure, confidenceOf, normalize, songTitle, songKey, officialDate, trackKey, dedupe, mainArtists, pickEarliest, minPlausibleYear,
-        resolveYears, setFindings, applyYear, findSong,
+        resolveYears, setFindings, applyYear, findSong, parseFinalYears, finalYearFor,
     };
 })();
 
