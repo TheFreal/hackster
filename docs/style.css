@@ -171,6 +171,126 @@ button:disabled:hover {
     color: #4DFFDF;
 }
 
+
+#options {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: 16px;
+}
+
+input[type=checkbox] {
+    accent-color: #4DFFDF;
+}
+
+button.secondary,
+label.button {
+    width: auto;
+    margin-top: 8px;
+    padding: 8px 16px;
+    font-size: 0.9rem;
+    background: transparent;
+    color: #4DFFDF;
+    border: 1px solid #4DFFDF;
+}
+
+label.button {
+    display: inline-block;
+    font-family: 'Space Mono';
+    font-weight: bold;
+    cursor: pointer;
+}
+
+button.secondary:hover,
+label.button:hover {
+    background: #00392F;
+}
+
+#review {
+    width: 100%;
+    max-width: 1100px;
+    margin-top: 32px;
+    color: #4DFFDF;
+}
+
+#review[hidden] {
+    display: none;
+}
+
+#review .note {
+    font-size: 0.8rem;
+    text-align: left;
+    opacity: 0.8;
+}
+
+#review .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: center;
+    margin: 12px 0;
+}
+
+#review details {
+    margin: 8px 0;
+    font-size: 0.85rem;
+}
+
+#review summary {
+    cursor: pointer;
+}
+
+#review_table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+}
+
+#review_table th,
+#review_table td {
+    border-bottom: 1px solid #00392F;
+    padding: 6px 8px;
+    text-align: left;
+    vertical-align: top;
+}
+
+#review_table th {
+    position: sticky;
+    top: 0;
+    background: black;
+}
+
+#review_table tr.flagged {
+    background: #3a2a00;
+}
+
+#review_table tr.manual {
+    background: #002a40;
+}
+
+#review_table a {
+    color: #4DFFDF;
+}
+
+#review_table input[type=number] {
+    width: 5.5em;
+    background: transparent;
+    color: #4DFFDF;
+    border: 1px solid #4DFFDF;
+    font-family: 'Space Mono';
+    font-size: 0.9rem;
+    padding: 2px 4px;
+}
+
+#review_table td.flag {
+    font-size: 0.75rem;
+    color: #ffcf66;
+}
+
+#review_table tr.manual td.flag {
+    color: #4DFFDF;
+}
+
 @media print {
 
     body {
@@ -179,7 +299,9 @@ button:disabled:hover {
         background: white;
     }
 
-    .ui {
+    .ui,
+    #options,
+    #review {
         display: none;
     }
 
