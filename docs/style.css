@@ -193,6 +193,15 @@ button:disabled:hover {
 }
 
 
+#findings_import {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 8px;
+    color: #4DFFDF;
+    font-size: 0.85rem;
+}
+
 #options {
     display: flex;
     align-items: center;
@@ -350,6 +359,7 @@ label.button:hover {
     .ui,
     #options,
     #sizes,
+    #findings_import,
     #colors,
     #alignment,
     #review {

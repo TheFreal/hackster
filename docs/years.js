@@ -1,7 +1,14 @@
-// Hackster: determine the year a recording was first released.
+// Hackster: determine the year in which this artist first released this song.
 //
-// Source of truth is MusicBrainz: the ISRC from Spotify is looked up first,
-// a text search is the fallback. Spotify's album year is the last resort.
+// Rule (see README): the year printed is the first release of the song by the
+// performing artist(s) on the card, whatever version (remaster, re-recording,
+// live, edit) is in the playlist. Covers get the year of this artist's version.
+//
+// Source is MusicBrainz: the ISRC from Spotify identifies the recording and,
+// more importantly, the performing artists (not the composer). Then all
+// recordings of the same song title by exactly those artists are searched and
+// the earliest first-release-date wins. Spotify's album year is an upper bound
+// and the fallback.
 // No dependencies, no build step. Loaded as a plain <script> in index.html
 // and usable from Node for tests (module.exports at the bottom).
 
@@ -11,8 +18,7 @@ const Years = (() => {
     const MB_MIN_INTERVAL_MS = 1100;          // MusicBrainz allows 1 request/second per IP
     const MB_BACKOFF_MS = [2000, 4000, 8000]; // on 429 and 5xx (503 = rate limited)
     const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-    const SEARCH_MIN_SCORE = 90;
-    const BIG_GAP_YEARS = 10;
+    const CACHE_PREFIX = 'hackster:mb2:';
 
     // ---------- text helpers ----------
 
@@ -26,42 +32,31 @@ const Years = (() => {
             .trim();
     }
 
-    // Remove suffixes that only describe mastering or the edition, not a different recording.
-    // Kept on purpose: Live, Remix, Rerecorded, "1947 Version" etc., because those are other recordings.
-    function cleanTitle(title) {
-        let t = title || '';
-        const dashOrParen = [
-            /\s*[-–]\s*(\d{4}\s+)?(digital(ly)?\s+)?remaster(ed)?(\s+(version\s+)?\d{4})?(\s+version)?\s*$/i,
-            /\s*[-–]\s*(single|album)\s+version\s*$/i,
-            /\s*[-–]\s*(mono|stereo)(\s+version)?\s*$/i,
-            /\s*[-–]\s*(radio\s+)?edit\s*$/i,
-            /\s*[(\[](\d{4}\s+)?(digital(ly)?\s+)?remaster(ed)?(\s+(version\s+)?\d{4})?(\s+version)?[)\]]\s*$/i,
-            /\s*[(\[](single|album)\s+version[)\]]\s*$/i,
-            /\s*[(\[](mono|stereo)(\s+version)?[)\]]\s*$/i,
-            /\s*[(\[](radio\s+)?edit[)\]]\s*$/i,
-            /\s*[(\[](feat\.?|ft\.?|featuring|with)\s+[^)\]]*[)\]]\s*$/i,
-            /\s*[-–]\s*(feat\.?|ft\.?|featuring)\s+.*$/i,
-        ];
-        // Repeat, because suffixes can be stacked ("… (feat. X) - Remastered 2010").
+    // The song part of a title: everything before " - " and without trailing (...) / [...] groups.
+    // "Happy Xmas (War Is Over) - Remastered 2010" -> "Happy Xmas", which is also what the MusicBrainz
+    // title "Happy Xmas (War Is Over)" reduces to. Leading brackets are kept: "(There's No Place Like) Home…".
+    function songTitle(title) {
+        let t = (title || '').replace(/\s+[-–—]\s+.*$/, '');
         let prev;
         do {
             prev = t;
-            for (const re of dashOrParen) t = t.replace(re, '');
-        } while (t !== prev);
-        return t.trim();
+            t = t.replace(/\s*[(\[][^()\[\]]*[)\]]\s*$/, '');
+        } while (t !== prev && t.trim());
+        return (t.trim() || (title || '').trim());
     }
 
-    function isLive(s) {
-        return /\blive\b/i.test(s || '');
+    // Comparison key for song titles: "Rockin' Around The Christmas Tree" == "Rocking Around the Christmas Tree".
+    function songKey(title) {
+        return normalize(songTitle(title).replace(/in['’]/gi, 'ing'));
     }
 
     function trackKey(track) {
-        return normalize(track.primaryArtist) + '|' + normalize(cleanTitle(track.rawName));
+        return normalize(track.primaryArtist) + '|' + songKey(track.rawName);
     }
 
     // ---------- duplicates ----------
 
-    // Keeps the first of each group: same Spotify id, same ISRC, or same artist + cleaned title.
+    // Keeps the first of each group: same Spotify id, same ISRC, or same artist + song title.
     // Returns { kept, removed } where removed entries carry `duplicateOf` (the kept track).
     function dedupe(tracks) {
         const byId = new Map(), byIsrc = new Map(), byKey = new Map();
@@ -85,7 +80,7 @@ const Years = (() => {
 
     function cacheGet(key) {
         try {
-            const raw = localStorage.getItem(key);
+            const raw = localStorage.getItem(CACHE_PREFIX + key);
             if (!raw) return undefined;
             const v = JSON.parse(raw);
             if (!v || typeof v.ts !== 'number' || Date.now() - v.ts > CACHE_TTL_MS) return undefined;
@@ -97,7 +92,7 @@ const Years = (() => {
 
     function cacheSet(key, value) {
         try {
-            localStorage.setItem(key, JSON.stringify(Object.assign({}, value, { ts: Date.now() })));
+            localStorage.setItem(CACHE_PREFIX + key, JSON.stringify(Object.assign({}, value, { ts: Date.now() })));
         } catch (e) { /* storage full or disabled: just don't cache */ }
     }
 
@@ -135,110 +130,192 @@ const Years = (() => {
         return Number.isFinite(y) && y > 1800 ? y : null;
     }
 
-    // Earliest first-release-date among recordings; returns { year, id } or null.
-    function earliest(recordings) {
-        let best = null;
-        for (const r of recordings || []) {
-            const y = yearOf(r['first-release-date']);
-            if (y && (!best || y < best.year)) best = { year: y, id: r.id };
-        }
-        return best;
-    }
-
-    // ---------- lookups ----------
-
-    function isRerecording(s) {
-        return /\bre-?\s?record(ed|ing)?\b/i.test((s || '').replace(/\u2010/g, '-'));
-    }
-
-    // An ISRC can be attached to several MusicBrainz recordings (e.g. the original and a re-recording).
-    // Prefer the ones whose live / re-recorded status matches the Spotify title. Exported for tests.
-    function matchVersion(recordings, rawName) {
-        let recs = recordings || [];
-        for (const test of [isRerecording, isLive]) {
-            const wanted = test(rawName);
-            const same = recs.filter(r => test(r.title) || test(r.disambiguation) ? wanted : !wanted);
-            if (same.length) recs = same;
-        }
-        return recs;
-    }
-
-    // The ISRC cache keeps the candidate recordings, so the version filter above also applies to cached data.
-    async function lookupIsrc(isrc, rawName) {
-        const key = 'hackster:mb:isrc:' + isrc;
-        let cached = cacheGet(key);
-        if (cached && !Array.isArray(cached.recordings)) cached = undefined; // older cache format
-        let recordings;
-        if (cached) {
-            recordings = cached.recordings;
-        } else {
-            const data = await mbFetch('/isrc/' + encodeURIComponent(isrc) + '?fmt=json');
-            recordings = ((data && data.recordings) || []).map(r => ({
-                id: r.id, title: r.title, disambiguation: r.disambiguation || '',
-                'first-release-date': r['first-release-date'] || '',
-            }));
-            const best = earliest(recordings);
-            cacheSet(key, { year: best ? best.year : null, source: 'isrc', recordings });
-        }
-        const best = earliest(matchVersion(recordings, rawName));
-        return { year: best ? best.year : null, id: best ? best.id : null, cached: !!cached };
-    }
-
     function luceneQuote(s) {
         return '"' + s.replace(/[\\"]/g, '\\$&') + '"';
     }
 
-    // Pure filter on search results, exported for tests.
-    function pickSearchResult(recordings, track) {
-        const artistNorm = normalize(track.primaryArtist);
-        const wantLive = isLive(track.rawName);
-        const ok = (recordings || []).filter(r => {
-            if ((r.score || 0) < SEARCH_MIN_SCORE) return false;
-            const credits = r['artist-credit'] || [];
-            const full = normalize(credits.map(c => (c.name || '') + (c.joinphrase || '')).join(''));
-            const names = credits.map(c => normalize(c.name)).concat(credits.map(c => normalize(c.artist && c.artist.name)));
-            if (!names.includes(artistNorm) && !(' ' + full + ' ').includes(' ' + artistNorm + ' ')) return false;
-            if (!wantLive && (isLive(r.disambiguation) || isLive(r.title))) return false;
-            return true;
+    // Compact form of a MusicBrainz recording, as kept in cache and export.
+    function compactRecording(r) {
+        return {
+            id: r.id,
+            title: r.title,
+            date: r['first-release-date'] || '',
+            disambiguation: r.disambiguation || '',
+            credit: (r['artist-credit'] || []).map(c => ({
+                id: c.artist && c.artist.id, name: c.name || (c.artist && c.artist.name) || '', join: c.joinphrase || '',
+            })),
+        };
+    }
+
+    // Main performing artists of a credit: everyone before a "feat." join phrase.
+    function mainArtists(credit) {
+        const out = [];
+        for (const c of credit || []) {
+            if (c.id) out.push({ id: c.id, name: c.name });
+            if (/\b(feat|ft|featuring)\b/i.test(c.join || '')) break;
+        }
+        return out;
+    }
+
+    // ---------- MusicBrainz lookups (each cached) ----------
+
+    async function cached(key, fetcher) {
+        const hit = cacheGet(key);
+        if (hit) return { value: hit.value, cached: true };
+        const value = await fetcher();
+        cacheSet(key, { value });
+        return { value, cached: false };
+    }
+
+    function lookupIsrc(isrc) {
+        return cached('isrc:' + isrc, async () => {
+            const data = await mbFetch('/isrc/' + encodeURIComponent(isrc) + '?fmt=json&inc=artist-credits');
+            return ((data && data.recordings) || []).map(compactRecording);
         });
-        return earliest(matchVersion(ok, track.rawName));
     }
 
-    async function lookupSearch(track) {
-        const title = cleanTitle(track.rawName);
-        const key = 'hackster:mb:search:' + trackKey(track);
-        const cached = cacheGet(key);
-        if (cached) return { year: cached.year, id: cached.id, cached: true };
-        const query = 'recording:' + luceneQuote(title) + ' AND artist:' + luceneQuote(track.primaryArtist);
-        const data = await mbFetch('/recording?fmt=json&limit=25&query=' + encodeURIComponent(query));
-        const best = pickSearchResult(data && data.recordings, track);
-        cacheSet(key, { year: best ? best.year : null, id: best ? best.id : null, source: 'search' });
-        return { year: best ? best.year : null, id: best ? best.id : null, cached: false };
+    // Exact-name artist match; skips long-dead composers listed as artists on Spotify (Tchaikovsky etc.).
+    function lookupArtistByName(name) {
+        return cached('artist-name:' + normalize(name), async () => {
+            const data = await mbFetch('/artist?fmt=json&limit=10&query=' + encodeURIComponent('artist:' + luceneQuote(name)));
+            const want = normalize(name);
+            const hit = ((data && data.artists) || []).find(a => a.score >= 90 && (normalize(a.name) === want ||
+                (a.aliases || []).some(al => normalize(al.name) === want)));
+            if (!hit) return null;
+            return { id: hit.id, name: hit.name, type: hit.type || '', begin: yearOf((hit['life-span'] || {}).begin) };
+        });
     }
 
-    // Fills mbYear / mbSource / mbId / mbError on each track.
-    // opts: { onProgress(done, total, fromCache), signal (AbortSignal) }
+    function lookupArtist(id) {
+        return cached('artist:' + id, async () => {
+            const a = await mbFetch('/artist/' + id + '?fmt=json');
+            return a ? { id: a.id, name: a.name, type: a.type || '', begin: yearOf((a['life-span'] || {}).begin) } : null;
+        });
+    }
+
+    // All recordings of this song title credited to all of these artists.
+    function searchSong(title, artists) {
+        const ids = artists.map(a => a.id).sort();
+        return cached('song:' + ids.join(',') + '|' + songKey(title), async () => {
+            const query = 'recording:' + luceneQuote(songTitle(title)) + ids.map(id => ' AND arid:' + id).join('');
+            const data = await mbFetch('/recording?fmt=json&limit=100&query=' + encodeURIComponent(query));
+            return ((data && data.recordings) || []).map(compactRecording);
+        });
+    }
+
+    // Earliest plausible release year for an artist: birth + 12 for people, founding year for groups.
+    function minPlausibleYear(artist) {
+        if (!artist || !artist.begin) return null;
+        return artist.type === 'Person' ? artist.begin + 12 : artist.begin;
+    }
+
+    function isComposerOnly(artist, spotifyYear) {
+        // A person born before 1880 can't be the performer on a record released after 1950.
+        return artist && artist.type === 'Person' && artist.begin && artist.begin < 1880 && (spotifyYear || 9999) > 1950;
+    }
+
+    // Pure part: pick the earliest recording of the song by the artists, within the plausible range.
+    // Exported for tests.
+    function pickEarliest(recordings, track, artists, minYear) {
+        const want = songKey(track.rawName);
+        const ids = new Set(artists.map(a => a.id));
+        let best = null;
+        const rejected = [];
+        for (const r of recordings) {
+            const y = yearOf(r.date);
+            if (!y) continue;
+            if (songKey(r.title) !== want) continue;
+            const credited = new Set((r.credit || []).map(c => c.id));
+            if (![...ids].every(id => credited.has(id))) continue;
+            if (minYear && y < minYear) { rejected.push({ id: r.id, year: y }); continue; }
+            if (!best || y < best.year) best = { year: y, id: r.id, title: r.title };
+        }
+        return { best, rejected };
+    }
+
+    // Finds everything for one track. Returns a plain, JSON-serialisable findings object.
+    async function findSong(track) {
+        const f = { version: 2, artists: [], artistSource: null, isrcRecordings: [], songRecordings: [],
+            minYear: null, mbYear: null, mbRecordingId: null, mbRecordingTitle: null, rejectedEarly: [], error: null };
+        let allCached = true;
+        const use = r => { allCached = allCached && r.cached; return r.value; };
+
+        if (track.isrc) {
+            f.isrcRecordings = use(await lookupIsrc(track.isrc));
+            const withCredit = f.isrcRecordings.find(r => r.credit.length);
+            if (withCredit) {
+                f.artists = mainArtists(withCredit.credit);
+                f.artistSource = 'isrc';
+            }
+        }
+        if (!f.artists.length) {
+            for (const name of (track.artistNames || [track.primaryArtist]).slice(0, 3)) {
+                const a = use(await lookupArtistByName(name));
+                if (a && !isComposerOnly(a, track.spotifyYear)) {
+                    f.artists = [{ id: a.id, name: a.name }];
+                    f.artistSource = 'name';
+                    break;
+                }
+            }
+        }
+        if (!f.artists.length) return { findings: f, allCached };
+
+        f.songRecordings = use(await searchSong(track.rawName, f.artists));
+        const all = f.isrcRecordings.concat(f.songRecordings);
+
+        let { best } = pickEarliest(all, track, f.artists, null);
+        // ISRC recordings count even if MusicBrainz spells the title differently.
+        for (const r of f.isrcRecordings) {
+            const y = yearOf(r.date);
+            if (y && (!best || y < best.year)) best = { year: y, id: r.id, title: r.title };
+        }
+        if (best && track.spotifyYear && best.year < track.spotifyYear) {
+            // Earlier than the album: check against the artists' life span before trusting it.
+            const bounds = [];
+            for (const a of f.artists) {
+                const info = use(await lookupArtist(a.id));
+                const m = minPlausibleYear(info);
+                if (m) bounds.push(m);
+            }
+            f.minYear = bounds.length ? Math.max(...bounds) : null;
+            if (f.minYear && best.year < f.minYear) {
+                const picked = pickEarliest(all, track, f.artists, f.minYear);
+                f.rejectedEarly = picked.rejected;
+                best = picked.best;
+                for (const r of f.isrcRecordings) {
+                    const y = yearOf(r.date);
+                    if (y && y >= f.minYear && (!best || y < best.year)) best = { year: y, id: r.id, title: r.title };
+                }
+            }
+        }
+        if (best) {
+            f.mbYear = best.year;
+            f.mbRecordingId = best.id;
+            f.mbRecordingTitle = best.title;
+        }
+        return { findings: f, allCached };
+    }
+
+    // Fills track.mb (findings), mbYear, mbSource, mbId, mbError on each track.
+    // opts: { onProgress(done, total, fromCache), signal (AbortSignal), imported: { trackId: findings } }
     async function resolveYears(tracks, opts = {}) {
         let done = 0, fromCache = 0;
         const total = tracks.length;
+        const imported = opts.imported || {};
         if (opts.onProgress) opts.onProgress(done, total, fromCache);
         for (const t of tracks) {
             if (opts.signal && opts.signal.aborted) break;
-            t.mbYear = null; t.mbSource = null; t.mbId = null; t.mbError = null;
+            t.mbError = null;
             try {
-                let hit = null, allCached = true;
-                if (t.isrc) {
-                    const r = await lookupIsrc(t.isrc, t.rawName);
-                    allCached = allCached && r.cached;
-                    if (r.year) hit = { year: r.year, id: r.id, source: 'isrc' };
+                let f = imported[t.id] && imported[t.id].version === 2 ? imported[t.id] : null;
+                if (f) {
+                    fromCache++;
+                } else {
+                    const r = await findSong(t);
+                    f = r.findings;
+                    if (r.allCached) fromCache++;
                 }
-                if (!hit && !(opts.signal && opts.signal.aborted)) {
-                    const r = await lookupSearch(t);
-                    allCached = allCached && r.cached;
-                    if (r.year) hit = { year: r.year, id: r.id, source: 'search' };
-                }
-                if (hit) { t.mbYear = hit.year; t.mbSource = hit.source; t.mbId = hit.id; }
-                if (allCached) fromCache++;
+                setFindings(t, f);
             } catch (e) {
                 t.mbError = String(e.message || e);
             }
@@ -248,38 +325,44 @@ const Years = (() => {
         return { done, total, fromCache };
     }
 
+    function setFindings(t, f) {
+        t.mb = f;
+        t.mbYear = f.mbYear;
+        t.mbId = f.mbRecordingId;
+        t.mbSource = f.mbYear ? (f.artistSource === 'isrc' ? 'isrc' : 'name') : null;
+    }
+
     // ---------- final year + flags ----------
 
     // Sets year, yearSource and flag. `override` is a number or undefined.
+    // Spotify's album year is an upper bound: the artist released the song no later than this album.
     function applyYear(t, override) {
         const sy = t.spotifyYear;
-        // A recording can't be first released after the album it is on, so such a match is ignored (but flagged).
-        const mbPlausible = t.mbYear && !(sy && t.mbYear > sy);
+        const flags = [];
         if (Number.isFinite(override)) {
             t.year = override; t.yearSource = 'manual';
-        } else if (!mbPlausible) {
-            t.year = sy; t.yearSource = 'spotify';
-        } else if (t.mbYear && t.mbSource === 'isrc') {
-            t.year = t.mbYear; t.yearSource = 'mb-isrc';
-        } else if (t.mbYear && t.mbSource === 'search') {
-            t.year = t.mbYear; t.yearSource = 'mb-search';
+        } else if (t.mbYear && !(sy && t.mbYear > sy)) {
+            t.year = t.mbYear; t.yearSource = t.mbSource === 'isrc' ? 'mb-isrc' : 'mb-name';
         } else {
             t.year = sy; t.yearSource = 'spotify';
         }
-        const flags = [];
         if (t.yearSource !== 'manual') {
-            if (t.yearSource === 'spotify' && !t.mbYear) flags.push(t.mbError ? 'MusicBrainz error: ' + t.mbError : 'no MusicBrainz match');
-            if (t.yearSource === 'mb-search') flags.push('found by text search, please check');
-            if (t.mbYear && sy && t.mbYear > sy) flags.push(`MusicBrainz says ${t.mbYear}, after the album year: probably a wrong match, album year used`);
-            if (t.mbYear && sy && sy - t.mbYear >= BIG_GAP_YEARS) flags.push(`${sy - t.mbYear} years older than the album`);
+            if (t.mbError) flags.push('MusicBrainz error: ' + t.mbError);
+            else if (!t.mb || !t.mb.artists.length) flags.push('artist not found on MusicBrainz');
+            else if (!t.mbYear) flags.push('song not found on MusicBrainz');
+            if (t.yearSource === 'mb-name') flags.push('artist matched by name only, please check');
+            if (t.mbYear && sy && t.mbYear > sy) flags.push(`MusicBrainz says ${t.mbYear}, after the album year: album year used`);
+            if (t.mb && t.mb.rejectedEarly && t.mb.rejectedEarly.length) {
+                flags.push(`ignored ${t.mb.rejectedEarly.map(r => r.year).join(', ')} (before the artist's career)`);
+            }
         }
         t.flag = flags.length ? flags.join('; ') : null;
         return t;
     }
 
     return {
-        normalize, cleanTitle, trackKey, dedupe, pickSearchResult, matchVersion, earliest,
-        resolveYears, applyYear, lookupIsrc, lookupSearch,
+        normalize, songTitle, songKey, trackKey, dedupe, mainArtists, pickEarliest, minPlausibleYear,
+        resolveYears, setFindings, applyYear, findSong,
     };
 })();
 
