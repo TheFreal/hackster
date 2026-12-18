@@ -103,7 +103,7 @@ class _ScanScreenState extends State<ScanScreen>
             ),
             SizedBox(height: m(20)),
             Text(
-              'Hold the QR side inside the frame.\nThe song starts as soon as it is read.',
+              'Hold the QR side in the frame.\nThe song starts once it\'s read.',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: m(15),
