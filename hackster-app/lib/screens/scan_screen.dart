@@ -54,90 +54,104 @@ class _ScanScreenState extends State<ScanScreen>
 
   @override
   Widget build(BuildContext context) {
-    final size = math.min(MediaQuery.of(context).size.width - 64, 360.0);
+    final m = NeonMetrics.of(context);
+    final finder = math.min(m.contentWidth, m.height * 0.48);
+    final torch = _torchButton();
     return SafeArea(
-      child: NeonContent(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(32, 48, 32, 32),
-          child: Column(
-            children: [
-              const Text(
-                'Scan the next card',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontFamily: NeonFonts.display,
-                  fontSize: 26,
-                  color: NeonColors.text,
-                ),
+      child: Padding(
+        padding:
+            EdgeInsets.fromLTRB(m.sidePadding, m(24), m.sidePadding, m(28)),
+        child: Column(
+          children: [
+            const Spacer(),
+            Text(
+              'Scan the next card',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: NeonFonts.display,
+                fontSize: m(28),
+                color: NeonColors.text,
               ),
-              const SizedBox(height: 24),
-              SizedBox(
-                width: size,
-                height: size,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(24),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      const ColoredBox(color: NeonColors.surface),
-                      MobileScanner(
-                        controller: _scanner,
-                        onDetect: widget.onDetect,
-                      ),
-                      AnimatedBuilder(
-                        animation: _laser,
-                        builder: (context, _) => CustomPaint(
-                          painter: _ViewfinderPainter(
-                            laser: Curves.easeInOut.transform(_laser.value),
-                            blink: 0.55 + 0.45 * _laser.value,
-                          ),
+            ),
+            SizedBox(height: m(24)),
+            SizedBox(
+              width: finder,
+              height: finder,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(m(24)),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    const ColoredBox(color: NeonColors.surface),
+                    MobileScanner(
+                      controller: _scanner,
+                      onDetect: widget.onDetect,
+                    ),
+                    AnimatedBuilder(
+                      animation: _laser,
+                      builder: (context, _) => CustomPaint(
+                        painter: _ViewfinderPainter(
+                          laser: Curves.easeInOut.transform(_laser.value),
+                          blink: 0.55 + 0.45 * _laser.value,
+                          scale: m.scale,
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 24),
-              const Text(
-                'Hold the QR side inside the frame.\nThe song starts as soon as it is read.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 14,
-                  height: 1.6,
-                  color: NeonColors.textMuted,
-                ),
-              ),
-              const Spacer(),
-              if (widget.justPlayed != null)
-                _JustPlayed(
-                  track: widget.justPlayed!,
-                  image: widget.justPlayedImage,
-                ),
-              const SizedBox(height: 16),
-              ValueListenableBuilder<bool?>(
-                valueListenable: _scanner.hasTorchState,
-                builder: (context, hasTorch, _) {
-                  if (hasTorch != true) return const SizedBox(height: 58);
-                  return ValueListenableBuilder<TorchState>(
-                    valueListenable: _scanner.torchState,
-                    builder: (context, torch, _) => NeonRoundButton(
-                      tooltip: 'Torch',
-                      active: torch == TorchState.on,
-                      onPressed: _scanner.toggleTorch,
-                      child: Icon(
-                        torch == TorchState.on
-                            ? Icons.flashlight_on_rounded
-                            : Icons.flashlight_off_rounded,
-                        size: 22,
-                      ),
                     ),
-                  );
-                },
+                  ],
+                ),
               ),
-            ],
-          ),
+            ),
+            SizedBox(height: m(20)),
+            Text(
+              'Hold the QR side inside the frame.\nThe song starts as soon as it is read.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: m(15),
+                height: 1.6,
+                color: NeonColors.textMuted,
+              ),
+            ),
+            const Spacer(),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (widget.justPlayed != null) ...[
+                  Expanded(
+                    child: _JustPlayed(
+                      track: widget.justPlayed!,
+                      image: widget.justPlayedImage,
+                    ),
+                  ),
+                  SizedBox(width: m(12)),
+                ],
+                torch,
+              ],
+            ),
+          ],
         ),
       ),
+    );
+  }
+
+  Widget _torchButton() {
+    return ValueListenableBuilder<bool?>(
+      valueListenable: _scanner.hasTorchState,
+      builder: (context, hasTorch, _) {
+        if (hasTorch != true) return const SizedBox.shrink();
+        return ValueListenableBuilder<TorchState>(
+          valueListenable: _scanner.torchState,
+          builder: (context, torch, _) => NeonRoundButton(
+            tooltip: 'Torch',
+            active: torch == TorchState.on,
+            onPressed: _scanner.toggleTorch,
+            child: Icon(
+              torch == TorchState.on
+                  ? Icons.flashlight_on_rounded
+                  : Icons.flashlight_off_rounded,
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -150,6 +164,7 @@ class _JustPlayed extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final m = NeonMetrics.of(context);
     final artist = track.artists.isNotEmpty ? track.artists.first.name : null;
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
@@ -161,10 +176,10 @@ class _JustPlayed extends StatelessWidget {
             Transform.translate(offset: Offset(0, 18 * (1 - t)), child: child),
       ),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        padding: EdgeInsets.symmetric(horizontal: m(16), vertical: m(12)),
         decoration: BoxDecoration(
           color: NeonColors.surface,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(m(18)),
           border: Border.all(color: NeonColors.outline),
         ),
         child: Row(
@@ -172,26 +187,26 @@ class _JustPlayed extends StatelessWidget {
             ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: SizedBox(
-                width: 44,
-                height: 44,
+                width: m(48),
+                height: m(48),
                 child: image != null
                     ? Image.memory(image!, fit: BoxFit.cover)
-                    : const ColoredBox(
+                    : ColoredBox(
                         color: NeonColors.deep,
                         child: Icon(Icons.album_rounded,
-                            color: NeonColors.accent, size: 24),
+                            color: NeonColors.accent, size: m(24)),
                       ),
               ),
             ),
-            const SizedBox(width: 14),
+            SizedBox(width: m(14)),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     'JUST PLAYED',
                     style: TextStyle(
-                      fontSize: 11,
+                      fontSize: m(11),
                       letterSpacing: 2,
                       color: NeonColors.textFaint,
                     ),
@@ -201,8 +216,8 @@ class _JustPlayed extends StatelessWidget {
                     artist != null ? '${track.name} · $artist' : track.name,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 14,
+                    style: TextStyle(
+                      fontSize: m(14),
                       fontWeight: FontWeight.w700,
                       color: NeonColors.text,
                     ),
@@ -219,18 +234,23 @@ class _JustPlayed extends StatelessWidget {
 
 /// Corner brackets and the laser line drawn over the camera image.
 class _ViewfinderPainter extends CustomPainter {
-  _ViewfinderPainter({required this.laser, required this.blink});
+  _ViewfinderPainter({
+    required this.laser,
+    required this.blink,
+    required this.scale,
+  });
 
   final double laser;
   final double blink;
+  final double scale;
 
   @override
   void paint(Canvas canvas, Size size) {
-    const inset = 14.0, arm = 44.0, radius = 10.0;
+    final inset = 14.0 * scale, arm = 44.0 * scale, radius = 10.0 * scale;
     final bracket = Paint()
       ..color = NeonColors.accent.withOpacity(blink)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 4
+      ..strokeWidth = 4 * scale
       ..strokeCap = StrokeCap.round;
 
     void corner(double x, double y, double dx, double dy) {
@@ -248,7 +268,8 @@ class _ViewfinderPainter extends CustomPainter {
     corner(size.width - inset, size.height - inset, -1, -1);
 
     final y = size.height * (0.08 + 0.8 * laser);
-    final line = Rect.fromLTRB(18, y - 1.5, size.width - 18, y + 1.5);
+    final line = Rect.fromLTRB(
+        18 * scale, y - 1.5 * scale, size.width - 18 * scale, y + 1.5 * scale);
     canvas.drawRect(
       line.inflate(6),
       Paint()
@@ -260,5 +281,5 @@ class _ViewfinderPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ViewfinderPainter old) =>
-      old.laser != laser || old.blink != blink;
+      old.laser != laser || old.blink != blink || old.scale != scale;
 }

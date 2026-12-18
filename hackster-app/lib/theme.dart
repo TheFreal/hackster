@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 /// Neon Pulse palette, shared with the printed cards (cyan QR on black).
@@ -34,22 +36,32 @@ ThemeData buildNeonTheme() {
   );
 }
 
-/// Centers screen content and keeps it phone-width on wide displays
-/// (foldables, tablets).
-class NeonContent extends StatelessWidget {
-  const NeonContent({super.key, required this.child});
+/// Screen-relative sizes so the layout uses the whole display, from narrow
+/// phones to the square inner screen of a foldable.
+class NeonMetrics {
+  NeonMetrics._(this.width, this.height, this.contentWidth, this.scale);
 
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480),
-        child: child,
-      ),
-    );
+  factory NeonMetrics.of(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    final w = mq.size.width;
+    final h = mq.size.height - mq.padding.vertical;
+    final scale = math.min(w / 390, h / 780).clamp(0.85, 2.0).toDouble();
+    final content = math.min(w * 0.88, h * 0.75);
+    return NeonMetrics._(w, h, content, scale);
   }
+
+  /// Usable width and height (inside the system bars).
+  final double width, height;
+
+  /// Width of the content column, centered on screen.
+  final double contentWidth;
+
+  /// Multiplier for type, buttons and gaps (1.0 on a 390x780 phone).
+  final double scale;
+
+  double get sidePadding => (width - contentWidth) / 2;
+
+  double call(double value) => value * scale;
 }
 
 /// Large pill button used for the main action on every screen.
@@ -69,10 +81,12 @@ class NeonButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final m = NeonMetrics.of(context);
+    final height = m(58);
     return Container(
-      height: 58,
+      height: height,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(29),
+        borderRadius: BorderRadius.circular(height / 2),
         boxShadow: glow
             ? [
                 BoxShadow(
@@ -90,17 +104,17 @@ class NeonButton extends StatelessWidget {
           disabledBackgroundColor: NeonColors.accent.withOpacity(0.4),
           elevation: 0,
           shape: const StadiumBorder(),
-          minimumSize: const Size.fromHeight(58),
-          textStyle: const TextStyle(
+          minimumSize: Size.fromHeight(height),
+          textStyle: TextStyle(
             fontFamily: NeonFonts.mono,
             fontWeight: FontWeight.w700,
-            fontSize: 16,
+            fontSize: m(16),
           ),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            if (icon != null) ...[icon!, const SizedBox(width: 10)],
+            if (icon != null) ...[icon!, SizedBox(width: m(10))],
             Text(label),
           ],
         ),
@@ -126,11 +140,12 @@ class NeonRoundButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final m = NeonMetrics.of(context);
     return Tooltip(
       message: tooltip,
       child: SizedBox(
-        width: 58,
-        height: 58,
+        width: m(58),
+        height: m(58),
         child: OutlinedButton(
           onPressed: onPressed,
           style: OutlinedButton.styleFrom(
@@ -139,13 +154,16 @@ class NeonRoundButton extends StatelessWidget {
             backgroundColor: active ? NeonColors.accent : Colors.transparent,
             foregroundColor: active ? NeonColors.onAccent : NeonColors.accent,
             side: BorderSide(color: NeonColors.accent.withOpacity(0.45)),
-            textStyle: const TextStyle(
+            textStyle: TextStyle(
               fontFamily: NeonFonts.mono,
               fontWeight: FontWeight.w700,
-              fontSize: 14,
+              fontSize: m(15),
             ),
           ),
-          child: child,
+          child: IconTheme.merge(
+            data: IconThemeData(size: m(24)),
+            child: child,
+          ),
         ),
       ),
     );

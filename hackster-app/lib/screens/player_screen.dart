@@ -82,85 +82,85 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   @override
   Widget build(BuildContext context) {
-    final width = MediaQuery.of(context).size.width;
-    final ring = math.min(width - 130, 260.0);
+    final m = NeonMetrics.of(context);
+    final ring = math.min(m.contentWidth * 0.8, m.height * 0.45);
     return AnimatedContainer(
       duration: const Duration(milliseconds: 500),
       curve: Curves.easeInOut,
       color: widget.isPaused ? NeonColors.surface : NeonColors.deep,
       child: SafeArea(
-        child: NeonContent(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(32, 0, 32, 32),
-            child: Column(
-              children: [
-                const Spacer(flex: 3),
-                SizedBox(
-                  width: ring,
-                  height: ring,
-                  child: AnimatedBuilder(
-                    animation: _pulse,
-                    builder: (context, child) => CustomPaint(
-                      painter: _PulsePainter(
-                        phase: _reduceMotion ? null : _pulse.value,
-                        progress: _progress(),
-                      ),
-                      child: child,
+        child: Padding(
+          padding:
+              EdgeInsets.fromLTRB(m.sidePadding, m(24), m.sidePadding, m(28)),
+          child: Column(
+            children: [
+              const Spacer(),
+              SizedBox(
+                width: ring,
+                height: ring,
+                child: AnimatedBuilder(
+                  animation: _pulse,
+                  builder: (context, child) => CustomPaint(
+                    painter: _PulsePainter(
+                      phase: _reduceMotion ? null : _pulse.value,
+                      progress: _progress(),
+                      scale: m.scale,
                     ),
-                    child: Center(
-                      child: _PlayPauseButton(
-                        size: ring * 0.65,
-                        isPaused: widget.isPaused,
-                        onPressed: widget.onToggle,
-                      ),
+                    child: child,
+                  ),
+                  child: Center(
+                    child: _PlayPauseButton(
+                      size: ring * 0.65,
+                      isPaused: widget.isPaused,
+                      onPressed: widget.onToggle,
                     ),
                   ),
                 ),
-                const Spacer(flex: 2),
-                const Text(
-                  'Place it in your timeline',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontFamily: NeonFonts.display,
-                    fontSize: 24,
-                    color: NeonColors.text,
+              ),
+              const Spacer(),
+              Text(
+                'Place it in your timeline',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: NeonFonts.display,
+                  fontSize: m(28),
+                  color: NeonColors.text,
+                ),
+              ),
+              SizedBox(height: m(12)),
+              Text(
+                'Flip the card when everyone has guessed.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: m(15),
+                  height: 1.6,
+                  color: NeonColors.textMuted,
+                ),
+              ),
+              const Spacer(),
+              Row(
+                children: [
+                  NeonRoundButton(
+                    tooltip: 'Restart song',
+                    onPressed: widget.onRestart,
+                    child: const Icon(Icons.replay_rounded),
                   ),
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Flip the card when everyone has guessed.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 14,
-                    height: 1.6,
-                    color: NeonColors.textMuted,
+                  SizedBox(width: m(12)),
+                  NeonRoundButton(
+                    tooltip: 'Skip 15 seconds',
+                    onPressed: widget.onSkip,
+                    child: const Text('+15'),
                   ),
-                ),
-                const Spacer(flex: 2),
-                Row(
-                  children: [
-                    NeonRoundButton(
-                      tooltip: 'Restart song',
-                      onPressed: widget.onRestart,
-                      child: const Icon(Icons.replay_rounded, size: 24),
+                  SizedBox(width: m(12)),
+                  Expanded(
+                    child: NeonButton(
+                      label: 'Next card',
+                      onPressed: widget.onNext,
                     ),
-                    const SizedBox(width: 12),
-                    NeonRoundButton(
-                      tooltip: 'Skip 15 seconds',
-                      onPressed: widget.onSkip,
-                      child: const Text('+15'),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: NeonButton(
-                        label: 'Next card',
-                        onPressed: widget.onNext,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ),
@@ -223,7 +223,13 @@ class _PlayPauseButton extends StatelessWidget {
 
 /// Expanding rings behind the button and the song progress ring.
 class _PulsePainter extends CustomPainter {
-  _PulsePainter({required this.phase, required this.progress});
+  _PulsePainter({
+    required this.phase,
+    required this.progress,
+    required this.scale,
+  });
+
+  final double scale;
 
   /// 0..1 animation phase, or null when motion is reduced.
   final double? phase;
@@ -232,7 +238,8 @@ class _PulsePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final center = size.center(Offset.zero);
-    final radius = size.width / 2 - 6;
+    final stroke = 8 * scale;
+    final radius = size.width / 2 - stroke;
 
     if (phase != null) {
       for (var i = 0; i < 3; i++) {
@@ -242,7 +249,7 @@ class _PulsePainter extends CustomPainter {
           radius * (0.6 + 1.3 * t) * 0.75,
           Paint()
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 2
+            ..strokeWidth = 2 * scale
             ..color = NeonColors.accent.withOpacity(0.5 * (1 - t)),
         );
       }
@@ -250,7 +257,7 @@ class _PulsePainter extends CustomPainter {
 
     final track = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 8
+      ..strokeWidth = stroke
       ..color = NeonColors.accent.withOpacity(0.18);
     canvas.drawCircle(center, radius, track);
 
@@ -262,7 +269,7 @@ class _PulsePainter extends CustomPainter {
         false,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 8
+          ..strokeWidth = stroke
           ..strokeCap = StrokeCap.round
           ..color = NeonColors.accent,
       );
@@ -271,5 +278,5 @@ class _PulsePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_PulsePainter old) =>
-      old.phase != phase || old.progress != progress;
+      old.phase != phase || old.progress != progress || old.scale != scale;
 }
