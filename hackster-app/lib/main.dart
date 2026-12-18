@@ -1,12 +1,17 @@
+import 'dart:async';
 import 'dart:developer';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
-import 'package:spotify_sdk/models/image_uri.dart';
-import 'package:spotify_sdk/models/track.dart';
 import 'package:spotify_sdk/spotify_sdk.dart';
 import 'package:wakelock/wakelock.dart';
+
+import 'screens/connect_screen.dart';
+import 'screens/player_screen.dart';
+import 'screens/scan_screen.dart';
+import 'theme.dart';
+import 'widgets/neon_toast.dart';
 
 void main() {
   runApp(const MyApp());
@@ -15,7 +20,6 @@ void main() {
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
-  // This widget is the root of your application.
   @override
   Widget build(BuildContext context) {
     SystemChrome.setSystemUIOverlayStyle(
@@ -38,13 +42,14 @@ class MyApp extends StatelessWidget {
 
     return MaterialApp(
       title: 'HACKSTER',
-      theme: ThemeData(
-        primarySwatch: Colors.cyan,
-      ),
+      debugShowCheckedModeBanner: false,
+      theme: buildNeonTheme(),
       home: const MyHomePage(),
     );
   }
 }
+
+enum _Phase { connect, scan, listen }
 
 class MyHomePage extends StatefulWidget {
   const MyHomePage({super.key});
@@ -54,212 +59,295 @@ class MyHomePage extends StatefulWidget {
 }
 
 class _MyHomePageState extends State<MyHomePage> {
-  bool connected = false, playing = false, initial = true;
-  Track? track;
-  Uint8List? image;
+  bool connected = false, connecting = false;
+
+  /// True from a successful scan until "Next card" is tapped.
+  bool listening = false;
+
+  /// Keeps the screen on everywhere, not only while a song plays.
+  bool keepAwake = false;
+  String? connectError;
+
+  Track? currentTrack;
+  Track? justPlayed;
+  Uint8List? justPlayedImage;
+
+  bool isPaused = true;
+  int positionMs = 0;
+  DateTime positionAt = DateTime.now();
+
+  StreamSubscription? _connectionSub, _playerSub;
+
+  String? toast;
+  Timer? _toastTimer, _startCheck;
+
+  /// Last QR value that was rejected, so holding a wrong code in front of
+  /// the camera doesn't repeat the message and vibration every frame.
+  String? _rejectedCode;
+  DateTime _rejectedAt = DateTime(0);
+
+  _Phase get phase {
+    if (!connected) return _Phase.connect;
+    return listening ? _Phase.listen : _Phase.scan;
+  }
 
   @override
   void initState() {
-    setupSpotify();
     super.initState();
+    setupSpotify();
+  }
+
+  @override
+  void dispose() {
+    _connectionSub?.cancel();
+    _playerSub?.cancel();
+    _toastTimer?.cancel();
+    _startCheck?.cancel();
+    Wakelock.disable();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    Widget screen;
+    switch (phase) {
+      case _Phase.connect:
+        screen = ConnectScreen(
+          connecting: connecting,
+          error: connectError,
+          onConnect: setupSpotify,
+        );
+        break;
+      case _Phase.scan:
+        screen = ScanScreen(
+          onDetect: onDetect,
+          keepAwake: keepAwake,
+          onToggleKeepAwake: toggleKeepAwake,
+          justPlayed: justPlayed,
+          justPlayedImage: justPlayedImage,
+        );
+        break;
+      case _Phase.listen:
+        screen = PlayerScreen(
+          isPaused: isPaused,
+          positionMs: positionMs,
+          positionAt: positionAt,
+          durationMs: currentTrack?.duration ?? 0,
+          onToggle: togglePlayback,
+          onRestart: () =>
+              _spotify(() => SpotifySdk.seekTo(positionedMilliseconds: 0)),
+          onSkip: () => _spotify(() =>
+              SpotifySdk.seekToRelativePosition(relativeMilliseconds: 15000)),
+          onNext: nextCard,
+        );
+        break;
+    }
+
     return Scaffold(
-      backgroundColor: Colors.black,
-      body: AnimatedContainer(
-        duration: const Duration(milliseconds: 500),
-        curve: Curves.easeInOut,
-        color: Theme.of(context).primaryColor.withOpacity(playing ? 1 : 0.2),
-        child: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            mainAxisSize: MainAxisSize.max,
-            children: <Widget>[
-              if (!playing && track != null && !initial)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 80),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      if (image != null)
-                        Image.memory(
-                          image!,
-                          height: 80,
-                          width: 80,
-                        ),
-                      SizedBox(
-                        width: image != null ? 24 : 0,
-                      ),
-                      Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            "Last track:",
-                            style: TextStyle(
-                              color: Colors.cyan,
-                              fontSize: 16,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Container(
-                            constraints: BoxConstraints(
-                              maxWidth: MediaQuery.of(context).size.width -
-                                  (image != null ? 160 : 40),
-                            ),
-                            child: Text(
-                              track!.name,
-                              maxLines: 2,
-                              style: const TextStyle(
-                                color: Colors.cyan,
-                                fontSize: 24,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            track!.artists[0].name!,
-                            style: const TextStyle(
-                              color: Colors.cyan,
-                              fontSize: 16,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              if (connected && !playing)
-                SizedBox(
-                  height: MediaQuery.of(context).size.height * 0.5,
-                  child: MobileScanner(
-                    onDetect: onDetect,
-                  ),
-                ),
-              const SizedBox(height: 32),
-              if (!connected)
-                ElevatedButton(
-                  onPressed: setupSpotify,
-                  child: const Padding(
-                    padding: EdgeInsets.all(8.0),
-                    child: Text("Connect to Spotify"),
-                  ),
-                ),
-              if (connected && playing)
-                Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    // SizedBox(
-                    //   height: 150,
-                    //   width: 150,
-                    //   child: StreamBuilder<PlayerState>(
-                    //       stream: SpotifySdk.subscribePlayerState(),
-                    //       builder: (context, snapshot) {
-                    //         Track? track = snapshot.data?.track;
-                    //         double? progress;
-                    //         try {
-                    //           progress = snapshot.data!.playbackPosition /
-                    //               track!.duration;
-                    //         } catch (e) {
-                    //           progress = null;
-                    //         }
-                    //         return CircularProgressIndicator(
-                    //           value: progress,
-                    //           strokeWidth: 10,
-                    //           color: Colors.white,
-                    //           backgroundColor: Colors.white.withOpacity(0.2),
-                    //         );
-                    //       }),
-                    // ),
-                    ElevatedButton(
-                      style: ButtonStyle(
-                        backgroundColor:
-                            MaterialStateProperty.all<Color>(Colors.black),
-                        padding: MaterialStateProperty.all<EdgeInsets>(
-                            const EdgeInsets.all(32)),
-                        shape:
-                            MaterialStateProperty.all<RoundedRectangleBorder>(
-                          RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(100.0),
-                          ),
-                        ),
-                      ),
-                      onPressed: SpotifySdk.pause,
-                      child: const Column(
-                        children: [
-                          Icon(
-                            Icons.pause,
-                            color: Colors.white,
-                            size: 64,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                )
-            ],
+      backgroundColor: NeonColors.background,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 450),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: SlideTransition(
+                position: Tween(
+                  begin: const Offset(0, 0.03),
+                  end: Offset.zero,
+                ).animate(animation),
+                child: child,
+              ),
+            ),
+            // Fill the whole screen; the default layout lets screens shrink.
+            layoutBuilder: (current, previous) => Stack(
+              fit: StackFit.expand,
+              children: [...previous, if (current != null) current],
+            ),
+            child: KeyedSubtree(key: ValueKey(phase), child: screen),
           ),
-        ),
+          NeonToast(message: toast, onTap: hideToast),
+        ],
       ),
     );
   }
 
-  void onDetect(BarcodeCapture capture) {
-    if (!playing) {
-      HapticFeedback.heavyImpact();
-      try {
-        SpotifySdk.play(
-            spotifyUri: capture.barcodes[0].displayValue.toString());
-        Future.delayed(const Duration(seconds: 2), () {
-          setState(() {
-            initial = false;
-          });
-        });
-      } catch (e) {
-        log(e.toString());
-      }
-    }
-    log(capture.barcodes[0].displayValue.toString());
+  /// The screen stays on during a round (a lock screen could show the song)
+  /// and, with the keep-awake toggle, all the time.
+  void _syncWakelock() {
+    Wakelock.toggle(enable: keepAwake || (connected && listening));
   }
 
-  void setupSpotify() async {
-    bool success = await SpotifySdk.connectToSpotifyRemote(
-        clientId: "07b123f034394b31a685bad127cc9a1d",
-        redirectUrl: "de.freal.hackster://callback");
-    setState(() {
-      connected = success;
-    });
-    SpotifySdk.subscribeConnectionStatus().listen((event) {
-      setState(() {
-        connected = event.connected;
-      });
-      log(event.toString());
-    });
-    SpotifySdk.subscribePlayerState().listen((event) {
-      if (track?.imageUri != null && track?.imageUri != event.track?.imageUri) {
-        updateImage(track!.imageUri);
-      }
-      Wakelock.toggle(enable: !event.isPaused);
-      setState(() {
-        playing = !event.isPaused;
-        track = event.track;
-      });
-      log("Paused: ${event.isPaused}");
-      log("Track: ${event.track?.name}");
-    });
-  }
-
-  updateImage(ImageUri uri) async {
-    Uint8List? albumArt = await SpotifySdk.getImage(
-      imageUri: uri,
-      dimension: ImageDimension.thumbnail,
+  void toggleKeepAwake() {
+    HapticFeedback.selectionClick();
+    setState(() => keepAwake = !keepAwake);
+    _syncWakelock();
+    showToast(
+      keepAwake ? 'Screen stays on.' : 'Screen can sleep again.',
+      error: false,
     );
+  }
+
+  /// Shows a short, non-blocking message at the top of the screen.
+  void showToast(String message, {bool error = true}) {
+    if (!mounted) return;
+    if (error) _errorHaptic();
+    _toastTimer?.cancel();
+    setState(() => toast = message);
+    _toastTimer = Timer(const Duration(milliseconds: 2800), hideToast);
+  }
+
+  void hideToast() {
+    _toastTimer?.cancel();
+    if (mounted && toast != null) setState(() => toast = null);
+  }
+
+  /// Two short buzzes, clearly different from the single scan success thud.
+  Future<void> _errorHaptic() async {
+    await HapticFeedback.heavyImpact();
+    await Future.delayed(const Duration(milliseconds: 120));
+    await HapticFeedback.heavyImpact();
+  }
+
+  /// Runs a Spotify remote command and reports failures without blocking.
+  Future<void> _spotify(Future Function() command) async {
+    try {
+      await command();
+    } catch (e) {
+      log(e.toString());
+      showToast("Spotify didn't respond. Try again.");
+    }
+  }
+
+  void onDetect(BarcodeCapture capture) {
+    if (phase != _Phase.scan || capture.barcodes.isEmpty) return;
+    final uri = capture.barcodes.first.rawValue;
+    log('Scanned: $uri');
+    if (uri == null || !uri.startsWith('spotify:track:')) {
+      final now = DateTime.now();
+      if (uri != _rejectedCode ||
+          now.difference(_rejectedAt) > const Duration(seconds: 4)) {
+        _rejectedCode = uri;
+        _rejectedAt = now;
+        showToast(uri == null
+            ? "Couldn't read that code. Try again."
+            : "That's not a Hackster card.");
+      }
+      return;
+    }
+
+    HapticFeedback.heavyImpact();
     setState(() {
-      image = albumArt;
+      listening = true;
+      isPaused = false;
+      positionMs = 0;
+      positionAt = DateTime.now();
+      currentTrack = null;
     });
+    _syncWakelock();
+    SpotifySdk.play(spotifyUri: uri).catchError((Object e) {
+      log(e.toString());
+      _failedToStart();
+    });
+    // Spotify may accept the command but never play (unavailable track,
+    // offline). If the scanned song isn't playing after a while, say so.
+    _startCheck?.cancel();
+    _startCheck = Timer(const Duration(seconds: 6), () {
+      if (listening && currentTrack?.uri != uri) _failedToStart();
+    });
+  }
+
+  void _failedToStart() {
+    _startCheck?.cancel();
+    if (!mounted || !listening) return;
+    SpotifySdk.pause().catchError((Object e) => log(e.toString()));
+    setState(() => listening = false);
+    _syncWakelock();
+    showToast("This song didn't start. Scan it again.");
+  }
+
+  void togglePlayback() {
+    HapticFeedback.selectionClick();
+    _spotify(isPaused ? SpotifySdk.resume : SpotifySdk.pause);
+  }
+
+  /// Ends the round: stops the song and goes back to the scanner, where the
+  /// song is shown now that the card has been turned over.
+  void nextCard() {
+    HapticFeedback.selectionClick();
+    _startCheck?.cancel();
+    _spotify(SpotifySdk.pause);
+    final finished = currentTrack;
+    setState(() {
+      listening = false;
+      justPlayed = finished;
+      justPlayedImage = null;
+    });
+    _syncWakelock();
+    if (finished != null) updateImage(finished.imageUri);
+  }
+
+  Future<void> setupSpotify() async {
+    if (connecting) return;
+    setState(() {
+      connecting = true;
+      connectError = null;
+    });
+    bool success = false;
+    try {
+      success = await SpotifySdk.connectToSpotifyRemote(
+          clientId: "07b123f034394b31a685bad127cc9a1d",
+          redirectUrl: "de.freal.hackster://callback");
+    } catch (e) {
+      log(e.toString());
+    }
+    if (!mounted) return;
+    setState(() {
+      connecting = false;
+      connected = success;
+      if (!success) {
+        connectError =
+            "Couldn't reach Spotify.\nIs the app installed and signed in?";
+      }
+    });
+    if (!success) return;
+
+    _connectionSub ??= SpotifySdk.subscribeConnectionStatus().listen((event) {
+      log(event.toString());
+      if (connected && !event.connected) {
+        listening = false;
+        connectError = 'Lost connection to Spotify.\nTap to reconnect.';
+      }
+      setState(() => connected = event.connected);
+      _syncWakelock();
+    });
+    _playerSub ??= SpotifySdk.subscribePlayerState().listen(onPlayerState);
+  }
+
+  void onPlayerState(PlayerState event) {
+    setState(() {
+      isPaused = event.isPaused;
+      positionMs = event.playbackPosition;
+      positionAt = DateTime.now();
+      if (listening && event.track != null) currentTrack = event.track;
+    });
+    log("Paused: ${event.isPaused}, track: ${event.track?.name}");
+  }
+
+  Future<void> updateImage(ImageUri uri) async {
+    try {
+      final albumArt = await SpotifySdk.getImage(
+        imageUri: uri,
+        dimension: ImageDimension.thumbnail,
+      );
+      if (mounted && justPlayed?.imageUri.raw == uri.raw) {
+        setState(() => justPlayedImage = albumArt);
+      }
+    } catch (e) {
+      log(e.toString());
+    }
   }
 }

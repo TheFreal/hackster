@@ -1,30 +1,51 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:hackster/main.dart';
+import 'package:hackster/screens/connect_screen.dart';
+import 'package:hackster/screens/player_screen.dart';
+import 'package:hackster/theme.dart';
+
+Widget _wrap(Widget child) => MaterialApp(
+      theme: buildNeonTheme(),
+      home: Scaffold(body: child),
+    );
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('connect screen calls back and shows errors', (tester) async {
+    var taps = 0;
+    await tester.pumpWidget(_wrap(ConnectScreen(
+      connecting: false,
+      error: null,
+      onConnect: () => taps++,
+    )));
+    await tester.tap(find.text('Connect Spotify'));
+    expect(taps, 1);
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    await tester.pumpWidget(_wrap(ConnectScreen(
+      connecting: false,
+      error: 'No Spotify',
+      onConnect: () {},
+    )));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('No Spotify'), findsOneWidget);
+  });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
-
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+  testWidgets('player controls fire their callbacks', (tester) async {
+    final calls = <String>[];
+    await tester.pumpWidget(_wrap(PlayerScreen(
+      isPaused: false,
+      positionMs: 10000,
+      positionAt: DateTime.now(),
+      durationMs: 200000,
+      onToggle: () => calls.add('toggle'),
+      onRestart: () => calls.add('restart'),
+      onSkip: () => calls.add('skip'),
+      onNext: () => calls.add('next'),
+    )));
+    await tester.tap(find.byIcon(Icons.pause_rounded));
+    await tester.tap(find.byIcon(Icons.replay_rounded));
+    await tester.tap(find.text('+15'));
+    await tester.tap(find.text('Next card'));
+    expect(calls, ['toggle', 'restart', 'skip', 'next']);
   });
 }
